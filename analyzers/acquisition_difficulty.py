@@ -566,9 +566,19 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             reachable = 0
         channel = _map_channel(maps, mid)
         raw = friction_from_hub.get(mid) if reachable else None
-        quest_gated = 1 if mrow.get("is_quest_map") else 0
+        ac = mrow.get("access_conditions") or {}
+        if isinstance(ac, str):
+            try:
+                ac = json.loads(ac)
+            except json.JSONDecodeError:
+                ac = {}
+        quest_gated = 1 if (
+            mrow.get("is_quest_map")
+            or ac.get("reason") == "quest_or_special_access"
+            or ac.get("requires_special_access")
+        ) else 0
         if quest_gated and reachable:
-            # Quest access baseline: double the hardest open-world friction
+            # Quest/special access baseline: double the hardest open-world friction
             eff = quest_friction_gate if raw is None else max(raw, quest_friction_gate)
         else:
             eff = raw

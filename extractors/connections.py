@@ -72,7 +72,16 @@ FRICTION = {
     "custom_npc_tp": 0.5,  # OzRo dungeon warpers (brief: Dungeon TP)
     "airship": 1.5,
     "boat": 1.2,
+    # Script `warp "map",x,y` (quest portals, gated NPC touches, etc.)
+    "script_warp": 10.0,
 }
+
+_QUEST_HINT_RE = re.compile(
+    r"checkquest|setquest|completequest|isbegin_quest|getquestinfo|"
+    r"MISC_QUEST|QUEST_|BaseJob|JobLevel|Upper\s*==|changebase|"
+    r"disablenpc|enablenpc|OnEnable|OnDisable",
+    re.I,
+)
 
 # Display name → destination used by F_KafTele (Renewal coords).
 _KAFRA_DEST: dict[str, tuple[str, int, int]] = {
@@ -575,6 +584,112 @@ def _guess_zeny(body: str) -> int | None:
     return max(costs)
 
 
+def _extract_script_warps(
+    rathena: Path, scripts: list[str], npc_index: dict[tuple[Any, ...], str]
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """NPC-script `warp "map",x,y` edges missing from warp/warp2 headers.
+
+    Quest/special maps (e.g. Geffenia via Sign Quest) often attach only this way.
+    Always tagged scripted_access; quest_gated when the script looks gated.
+    """
+    records: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    stats = {
+        "warp_cmd_hits": 0,
+        "skipped_same_map": 0,
+        "skipped_duplicate": 0,
+        "quest_gated": 0,
+        "extracted": 0,
+    }
+
+    for rel in scripts:
+        path = rathena / rel
+        if not path.is_file():
+            continue
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+        headers: list[tuple[int, dict[str, Any]]] = []
+        for line_no, raw in enumerate(lines, 1):
+            line = raw.split("//", 1)[0].rstrip()
+            if not line.strip():
+                continue
+            hm = _NPC_HEADER_RE.match(line)
+            if not hm:
+                continue
+            map_raw = hm.group("map")
+            if map_raw == "-":
+                continue
+            display, unique = _parse_name_unique(hm.group("name"))
+            headers.append(
+                (
+                    line_no,
+                    {
+                        "map_id": map_raw,
+                        "x": int(hm.group("x")),
+                        "y": int(hm.group("y")),
+                        "name": display,
+                        "unique": unique,
+                        "type": hm.group("type"),
+                    },
+                )
+            )
+
+        for hi, (hdr_line, npc) in enumerate(headers):
+            if npc["type"] in {"warp", "warp2"}:
+                continue
+            end = headers[hi + 1][0] if hi + 1 < len(headers) else len(lines) + 1
+            body = "\n".join(lines[hdr_line : end - 1])
+            questish = bool(_QUEST_HINT_RE.search(body)) or (
+                "/quests/" in rel.replace("\\", "/")
+            )
+            src_map = npc["map_id"]
+            sx, sy = npc["x"], npc["y"]
+            npc_id = _lookup_npc(npc_index, rel, hdr_line, src_map, sx, sy)
+            if not npc_id and npc.get("unique"):
+                npc_id = npc["unique"]
+
+            for m in _WARP_CMD_RE.finditer(body):
+                stats["warp_cmd_hits"] += 1
+                dest = m.group(1)
+                dx, dy = int(m.group(2)), int(m.group(3))
+                if dest == src_map:
+                    stats["skipped_same_map"] += 1
+                    continue
+                abs_line = hdr_line + body[: m.start()].count("\n") + 1
+                conditions: dict[str, Any] = {"scripted_access": True}
+                if questish:
+                    conditions["quest_gated"] = True
+                    stats["quest_gated"] += 1
+                rec = _mk_rec(
+                    connection_type="script_warp",
+                    source_map_id=src_map,
+                    source_x=sx,
+                    source_y=sy,
+                    destination_map_id=dest,
+                    destination_x=dx,
+                    destination_y=dy,
+                    npc_id=npc_id,
+                    zeny_cost=None,
+                    required_items=None,
+                    conditions=conditions,
+                    source={
+                        "script_path": rel,
+                        "line": abs_line,
+                        "npc_header_line": hdr_line,
+                        "label": npc.get("name"),
+                    },
+                    extra={"label": npc.get("name"), "warp_variant": "script"},
+                )
+                if rec["connection_id"] in seen:
+                    stats["skipped_duplicate"] += 1
+                    continue
+                seen.add(rec["connection_id"])
+                records.append(rec)
+
+    stats["extracted"] = len(records)
+    return records, stats
+
+
 def _extract_boats(
     rathena: Path,
     scripts: list[str],
@@ -1018,6 +1133,10 @@ def extract_connections(project_root: Path | None = None) -> dict[str, Any]:
     records.extend(boats)
     by_type["boat"] = len(boats)
 
+    script_warps, script_warp_stats = _extract_script_warps(rathena, scripts, npc_index)
+    records.extend(script_warps)
+    by_type["script_warp"] = len(script_warps)
+
     out_path = reports_dir / "map_connections.jsonl"
     with out_path.open("w", encoding="utf-8") as f:
         for row in records:
@@ -1040,7 +1159,8 @@ def extract_connections(project_root: Path | None = None) -> dict[str, Any]:
         "with_npc_id": sum(1 for r in records if r.get("npc_id")),
         "with_friction_weight": sum(1 for r in records if r.get("friction_weight") is not None),
         "script_files": len(scripts),
-        "deferred": ["scripted"],
+        "script_warp_stats": script_warp_stats,
+        "deferred": [],
         "audit_path": str(audit_path),
         "critical_points": len(audit["critical_points"]),
         "wrote": str(out_path),

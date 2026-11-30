@@ -10,7 +10,14 @@ from typing import Any
 
 from discovery.scan import _load_extractor_config
 
-GRAPH_TYPES = frozenset({"warp", "kafra", "custom_npc_tp", "airship", "boat"})
+GRAPH_TYPES = frozenset(
+    {"warp", "kafra", "custom_npc_tp", "airship", "boat", "script_warp"}
+)
+# Overworld-only types (no quest/script gates). Used for reachable_from_town.
+TRADITIONAL_TYPES = frozenset({"warp", "kafra", "custom_npc_tp", "airship", "boat"})
+
+# Floor friction for gated/scripted access edges (quest boats, script warps, …).
+GATED_FRICTION_FLOOR = 10.0
 
 # Tie-break when friction equal: prefer convenience services.
 _TYPE_RANK = {
@@ -19,33 +26,49 @@ _TYPE_RANK = {
     "boat": 2,
     "airship": 3,
     "warp": 4,
+    "script_warp": 5,
 }
 
 
-def _is_quest_gated(row: dict[str, Any]) -> bool:
+def _is_gated(row: dict[str, Any]) -> bool:
     cond = row.get("conditions")
-    return isinstance(cond, dict) and bool(cond.get("quest_gated"))
+    if not isinstance(cond, dict):
+        return False
+    return bool(cond.get("quest_gated") or cond.get("scripted_access"))
+
+
+def _edge_weight(row: dict[str, Any]) -> float:
+    w = float(row["friction_weight"])
+    if _is_gated(row):
+        return max(w, GATED_FRICTION_FLOOR)
+    return w
 
 
 def _build_graph(
     connections: list[dict[str, Any]],
+    *,
+    include_gated: bool,
 ) -> tuple[dict[str, list[tuple[str, float, str, str]]], dict[str, Any]]:
     """Collapse to one edge per (from, to): min friction, stable tie-break.
 
     Returns adjacency: from -> [(to, weight, connection_id, connection_type), ...]
     """
     best: dict[tuple[str, str], tuple[float, int, str, str]] = {}
-    skipped_quest = 0
+    skipped_gated = 0
     skipped_type = 0
     skipped_weight = 0
+    gated_kept = 0
+
+    allowed = GRAPH_TYPES if include_gated else TRADITIONAL_TYPES
 
     for row in connections:
         ctype = row.get("connection_type")
-        if ctype not in GRAPH_TYPES:
+        if ctype not in allowed:
             skipped_type += 1
             continue
-        if _is_quest_gated(row):
-            skipped_quest += 1
+        gated = _is_gated(row)
+        if gated and not include_gated:
+            skipped_gated += 1
             continue
         w = row.get("friction_weight")
         if w is None:
@@ -55,7 +78,9 @@ def _build_graph(
         b = row["destination_map_id"]
         if a == b:
             continue
-        weight = float(w)
+        weight = _edge_weight(row) if include_gated else float(w)
+        if gated:
+            gated_kept += 1
         cid = row["connection_id"]
         rank = _TYPE_RANK.get(ctype, 99)
         key = (a, b)
@@ -68,13 +93,14 @@ def _build_graph(
     for (a, b), (weight, _rank, cid, ctype) in best.items():
         adj[a].append((b, weight, cid, ctype))
 
-    # Deterministic neighbor order
     for a in adj:
         adj[a].sort(key=lambda t: (t[0], t[1], t[2]))
 
     meta = {
         "unique_edges": len(best),
-        "skipped_quest_gated": skipped_quest,
+        "include_gated": include_gated,
+        "skipped_gated": skipped_gated,
+        "gated_edges_kept": gated_kept,
         "skipped_other_type": skipped_type,
         "skipped_no_weight": skipped_weight,
         "by_type_kept": {},
@@ -150,9 +176,10 @@ def _reachable_from_hubs(
 
 def _patch_maps_accessibility(
     maps_path: Path,
-    adj: dict[str, list[tuple[str, float, str, str]]],
+    adj_traditional: dict[str, list[tuple[str, float, str, str]]],
+    adj_extended: dict[str, list[tuple[str, float, str, str]]],
 ) -> dict[str, Any]:
-    """Rewrite maps.jsonl is_accessible from Dijkstra traditional reachability."""
+    """Rewrite maps.jsonl is_accessible from traditional + gated reachability."""
     if not maps_path.is_file():
         return {"patched": False, "reason": "maps.jsonl missing"}
 
@@ -163,10 +190,12 @@ def _patch_maps_accessibility(
         rows.append(json.loads(line))
 
     hubs = {row["map_id"] for row in rows if _is_hub_map(row)}
-    reachable = _reachable_from_hubs(hubs, adj)
+    reachable_town = _reachable_from_hubs(hubs, adj_traditional)
+    reachable_ext = _reachable_from_hubs(hubs, adj_extended)
 
     accessible_n = 0
     inaccessible_n = 0
+    quest_special_n = 0
     for row in rows:
         map_id = row["map_id"]
         if row.get("is_instance") or row.get("category") == "Instance":
@@ -177,7 +206,7 @@ def _patch_maps_accessibility(
             }
             inaccessible_n += 1
             continue
-        if map_id in reachable:
+        if map_id in reachable_town:
             row["is_accessible"] = True
             row["access_conditions"] = {
                 "reason": "reachable_from_town",
@@ -185,10 +214,21 @@ def _patch_maps_accessibility(
                 "is_hub": map_id in hubs,
             }
             accessible_n += 1
+        elif map_id in reachable_ext:
+            # Reachable only via quest/script gates — still accessible for consumers
+            row["is_accessible"] = True
+            row["access_conditions"] = {
+                "reason": "quest_or_special_access",
+                "reachable_from_town": False,
+                "requires_special_access": True,
+                "is_hub": False,
+            }
+            accessible_n += 1
+            quest_special_n += 1
         else:
             row["is_accessible"] = False
             row["access_conditions"] = {
-                "reason": "unreachable_without_quest_or_special",
+                "reason": "unreachable",
                 "reachable_from_town": False,
                 "is_hub": False,
             }
@@ -203,6 +243,7 @@ def _patch_maps_accessibility(
         "maps_total": len(rows),
         "hubs": len(hubs),
         "accessible": accessible_n,
+        "accessible_quest_or_special": quest_special_n,
         "inaccessible": inaccessible_n,
         "wrote": str(maps_path),
     }
@@ -233,7 +274,9 @@ def extract_map_distances(project_root: Path | None = None) -> dict[str, Any]:
             continue
         connections.append(row)
 
-    adj, graph_meta = _build_graph(connections)
+    adj_trad, trad_meta = _build_graph(connections, include_gated=False)
+    adj, graph_meta = _build_graph(connections, include_gated=True)
+    graph_meta["traditional"] = trad_meta
     graph_meta["skipped_instance_endpoint"] = skipped_instance
     graph_meta["excluded_instance_maps"] = len(excluded_maps)
     nodes = sorted(set(adj) | {v for outs in adj.values() for v, *_ in outs})
@@ -321,7 +364,9 @@ def extract_map_distances(project_root: Path | None = None) -> dict[str, Any]:
                 }
             )
 
-    accessibility = _patch_maps_accessibility(reports_dir / "maps.jsonl", adj)
+    accessibility = _patch_maps_accessibility(
+        reports_dir / "maps.jsonl", adj_trad, adj
+    )
 
     summary = {
         "domain": "map_distances",
@@ -336,16 +381,14 @@ def extract_map_distances(project_root: Path | None = None) -> dict[str, Any]:
         "map_accessibility": accessibility,
         "rules": {
             "types": sorted(GRAPH_TYPES),
+            "traditional_types": sorted(TRADITIONAL_TYPES),
             "collapse": "min friction per (from_map, to_map); tie-break type rank then connection_id",
-            "exclude": [
-                "quest_gated",
-                "scripted",
-                "VIP pricing",
-                "instance maps (is_instance)",
-            ],
+            "exclude": ["instance maps (is_instance)"],
+            "gated_friction_floor": GATED_FRICTION_FLOOR,
             "accessible": (
-                "is_accessible=true iff map is a town/city hub or reachable from one "
-                "via the traditional graph (no quest_gated edges)"
+                "is_accessible=true if reachable from a town/city hub via traditional "
+                "edges (reason=reachable_from_town) OR via quest/script_warp gates "
+                "(reason=quest_or_special_access). Distances use the extended graph."
             ),
             "weights": {
                 "warp": 1.0,
@@ -353,6 +396,7 @@ def extract_map_distances(project_root: Path | None = None) -> dict[str, Any]:
                 "custom_npc_tp": 0.5,
                 "boat": 1.2,
                 "airship": 1.5,
+                "script_warp": 10.0,
             },
         },
         "wrote": [str(dist_path), str(routes_path), str(reports_dir / "maps.jsonl")],

@@ -269,10 +269,16 @@ FROM ozro_mobs
 WHERE JSON_EXTRACT(modes_effective, '$.Aggressive') = true;
 ```
 
-**Travel friction**
+**Travel friction / access**
 ```sql
 SELECT friction, hop_count FROM ozro_map_distances
 WHERE from_map_id = 'prontera' AND to_map_id = 'geffen';
+
+-- Access reasons on ozro_maps.access_conditions.reason:
+--   reachable_from_town | quest_or_special_access | instance | unreachable
+-- Distances include script_warp / quest-gated edges (floor friction 10).
+SELECT map_id, is_accessible, access_conditions
+FROM ozro_maps WHERE map_id LIKE 'gefenia%';
 ```
 
 **Acquisition profile**
