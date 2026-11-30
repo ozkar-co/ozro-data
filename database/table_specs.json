@@ -7,6 +7,9 @@
     "map_connections",
     "map_distances",
     "map_routes",
+    "worldviews",
+    "worldview_maps",
+    "worldview_dungeons",
     "npcs",
     "npc_functions",
     "npc_quests",
@@ -2412,6 +2415,110 @@
       "pk": [
         "item_id"
       ]
+    },
+    "worldviews": {
+      "jsonl": "worldviews.jsonl",
+      "columns": [
+        "available",
+        "dungeon_table",
+        "generated_at",
+        "image_asset",
+        "image_height",
+        "image_width",
+        "name",
+        "provenance_id",
+        "schema_version",
+        "sort_order",
+        "source",
+        "table_name",
+        "world_id"
+      ],
+      "column_types": {
+        "available": "TINYINT(1)",
+        "dungeon_table": "VARCHAR(255)",
+        "generated_at": "VARCHAR(64)",
+        "image_asset": "VARCHAR(255)",
+        "image_height": "INT",
+        "image_width": "INT",
+        "name": "VARCHAR(255)",
+        "provenance_id": "VARCHAR(128)",
+        "schema_version": "INT",
+        "sort_order": "INT",
+        "source": "JSON",
+        "table_name": "VARCHAR(255)",
+        "world_id": "VARCHAR(64)"
+      },
+      "pk": [
+        "world_id"
+      ]
+    },
+    "worldview_maps": {
+      "jsonl": "worldview_maps.jsonl",
+      "columns": [
+        "available",
+        "display_name",
+        "in_maps_catalog",
+        "level_text",
+        "map_id",
+        "msg_id",
+        "provenance_id",
+        "region",
+        "world_id",
+        "x1",
+        "x2",
+        "y1",
+        "y2"
+      ],
+      "column_types": {
+        "available": "TINYINT(1)",
+        "display_name": "VARCHAR(255)",
+        "in_maps_catalog": "TINYINT(1)",
+        "level_text": "VARCHAR(64)",
+        "map_id": "VARCHAR(64)",
+        "msg_id": "VARCHAR(255)",
+        "provenance_id": "VARCHAR(128)",
+        "region": "INT",
+        "world_id": "VARCHAR(64)",
+        "x1": "INT",
+        "x2": "INT",
+        "y1": "INT",
+        "y2": "INT"
+      },
+      "pk": [
+        "world_id",
+        "map_id"
+      ]
+    },
+    "worldview_dungeons": {
+      "jsonl": "worldview_dungeons.jsonl",
+      "columns": [
+        "display_name",
+        "dungeon_marker_id",
+        "level_text",
+        "msg_id",
+        "provenance_id",
+        "world_id",
+        "x1",
+        "x2",
+        "y1",
+        "y2"
+      ],
+      "column_types": {
+        "display_name": "VARCHAR(255)",
+        "dungeon_marker_id": "INT",
+        "level_text": "VARCHAR(64)",
+        "msg_id": "VARCHAR(255)",
+        "provenance_id": "VARCHAR(128)",
+        "world_id": "VARCHAR(64)",
+        "x1": "INT",
+        "x2": "INT",
+        "y1": "INT",
+        "y2": "INT"
+      },
+      "pk": [
+        "world_id",
+        "dungeon_marker_id"
+      ]
     }
   },
   "jsonl_to_table": {
@@ -2478,6 +2585,9 @@
     "quest_group_npcs": "quest_group_npcs",
     "acq_mobs": "acq_mobs",
     "acq_routes": "acq_routes",
-    "acq_items": "acq_items"
+    "acq_items": "acq_items",
+    "worldviews": "worldviews",
+    "worldview_maps": "worldview_maps",
+    "worldview_dungeons": "worldview_dungeons"
   }
 }

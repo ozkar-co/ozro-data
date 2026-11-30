@@ -4,6 +4,8 @@ Compares brief §25.1 / [`schema/001_master.sql`](schema/001_master.sql) (Etapa 
 
 **Sync policy:** full-replace of all `ozro_*` tables from `reports/*.jsonl` (`pipeline.py sync`).
 
+**Worldview overlay (post-E5):** `ozro_worldviews` / `ozro_worldview_maps` / `ozro_worldview_dungeons` from `seeds/worldview/worldview.json` (hitboxes). Access depth remains `ozro_map_distances` — do not re-ingest `access.json`.
+
 **Special cases (not invented %/HP):**
 
 | Domain | Flag / field | Meaning |

@@ -90,6 +90,55 @@ CREATE TABLE IF NOT EXISTS ozro_map_routes (
   PRIMARY KEY (from_map_id, to_map_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS ozro_worldviews (
+  available TINYINT(1) NULL,
+  dungeon_table VARCHAR(255) NULL,
+  generated_at VARCHAR(64) NULL,
+  image_asset VARCHAR(255) NULL,
+  image_height INT NULL,
+  image_width INT NULL,
+  name VARCHAR(255) NULL,
+  provenance_id VARCHAR(128) NULL,
+  schema_version INT NULL,
+  sort_order INT NULL,
+  source JSON NULL,
+  table_name VARCHAR(255) NULL,
+  world_id VARCHAR(64) NOT NULL,
+  PRIMARY KEY (world_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ozro_worldview_maps (
+  available TINYINT(1) NULL,
+  display_name VARCHAR(255) NULL,
+  in_maps_catalog TINYINT(1) NULL,
+  level_text VARCHAR(64) NULL,
+  map_id VARCHAR(64) NOT NULL,
+  msg_id VARCHAR(255) NULL,
+  provenance_id VARCHAR(128) NULL,
+  region INT NULL,
+  world_id VARCHAR(64) NOT NULL,
+  x1 INT NULL,
+  x2 INT NULL,
+  y1 INT NULL,
+  y2 INT NULL,
+  PRIMARY KEY (world_id, map_id),
+  INDEX idx_wv_map (map_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ozro_worldview_dungeons (
+  display_name VARCHAR(255) NULL,
+  dungeon_marker_id INT NOT NULL,
+  level_text VARCHAR(64) NULL,
+  msg_id VARCHAR(255) NULL,
+  provenance_id VARCHAR(128) NULL,
+  world_id VARCHAR(64) NOT NULL,
+  x1 INT NULL,
+  x2 INT NULL,
+  y1 INT NULL,
+  y2 INT NULL,
+  PRIMARY KEY (world_id, dungeon_marker_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS ozro_npcs (
   classification_layer VARCHAR(255) NULL,
   client JSON NULL,

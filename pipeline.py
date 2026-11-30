@@ -205,6 +205,10 @@ def cmd_extract(args: argparse.Namespace) -> int:
         from extractors import extract_level_penalty
 
         summary = extract_level_penalty(ROOT)
+    elif domain == "worldview":
+        from extractors import extract_worldview
+
+        summary = extract_worldview(ROOT)
     elif domain == "acquisition_difficulty":
         from analyzers import analyze_acquisition_difficulty
 
@@ -270,6 +274,7 @@ def main() -> int:
             "npc_script_rewards",
             "closure_sanity",
             "level_penalty",
+            "worldview",
             "acquisition_difficulty",
         ],
         help="entity domain to extract",

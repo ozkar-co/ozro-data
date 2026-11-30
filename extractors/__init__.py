@@ -28,6 +28,7 @@ from .item_dependencies import extract_item_dependencies
 from .npc_script_rewards import extract_npc_script_rewards
 from .closure_sanity import extract_closure_sanity
 from .level_penalty import extract_level_penalty
+from .worldview import extract_worldview
 
 __all__ = [
     "extract_maps",
@@ -58,4 +59,5 @@ __all__ = [
     "extract_npc_script_rewards",
     "extract_closure_sanity",
     "extract_level_penalty",
+    "extract_worldview",
 ]

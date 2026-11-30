@@ -6,6 +6,7 @@ order:
   - resolve            # Etapa 4: battle conf merge (consumed live by extractors)
   - level_penalty      # Pre-E5: flat Type/Difference/Rate (not baked into drops)
   - maps
+  - worldview          # hitboxes from seeds/worldview (needs maps for catalog flag)
   - mobs               # hp/exp effective via ConfigurationResolver
   - items              # buy/sell effective via item_value_resolver
   - npcs
@@ -37,6 +38,7 @@ order:
 depends:
   level_penalty: [discovery]
   maps: [discovery]
+  worldview: [maps]
   mobs: [discovery, resolve]
   items: [discovery]
   npcs: [discovery, maps]

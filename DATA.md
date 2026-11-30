@@ -86,6 +86,9 @@ Row counts are approximate from the first E5 sync; re-check `sync_summary.json` 
 | `ozro_map_connections` | `connection_id` | 4050 | Warps, kafra, airship, boat, OzRo TP |
 | `ozro_map_distances` | `(from,to)` | 171614 | Dijkstra friction all-pairs |
 | `ozro_map_routes` | `(from,to)` | 171614 | `connection_ids` JSON path |
+| `ozro_worldviews` | `world_id` | ~10 | World canvases (image asset key, dims) |
+| `ozro_worldview_maps` | `(world_id,map_id)` | ~380 | Hitboxes / display names on the world map |
+| `ozro_worldview_dungeons` | `(world_id,marker_id)` | ~54 | Dungeon marker hitboxes |
 
 ### 3.3 NPCs
 
