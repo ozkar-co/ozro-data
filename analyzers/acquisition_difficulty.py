@@ -1,12 +1,13 @@
 """Item Acquisition Analyzer — fixed derived layer over Master World reports.
 
-Reads reports/*.jsonl (already extracted facts). Writes:
-  reports/acq_mobs.jsonl
-  reports/acq_routes.jsonl
-  reports/acq_items.jsonl
+Reads reports/*.jsonl. Writes acq_mobs / acq_routes / acq_items JSONL.
 
-Formulas and constants are closed. There is no runtime configuration.
-Consumers read ozro_acq_* after sync; they must not re-derive these scores.
+Closed formulas (no runtime config). Consumers read ozro_acq_* after sync.
+
+Pricing policy:
+  - acquisition_value_zeny is emitted only for reliable NPC shop list prices.
+  - Farm effort is stored as hours + specialty + scarcity; multivariate zeny
+    formula is deferred until calibrated (forum z/h, NPC sell anchors).
 """
 
 from __future__ import annotations
@@ -21,17 +22,32 @@ from typing import Any
 from discovery.scan import _load_extractor_config
 
 # ---------------------------------------------------------------------------
-# Closed model constants (not configurable)
+# Closed model constants
 # ---------------------------------------------------------------------------
 
 HUB_MAP = "prontera"
-ZENY_PER_HOUR = 100_000
+# Reference only for effort_zeny_index (not published as market price).
+ZENY_PER_HOUR_REF = 100_000
 REFERENCE_DPS = 25_000.0
 KILL_GAP_SECONDS = 1.5
 DEFAULT_PERMANENT_RESPAWN_MS = 60_000
 MAX_INDIRECT_DEPTH = 8
+BOX_RESOLVE_PASSES = 6
 
-# Map channel → supply weight for farm λ
+# Specialty ladder. Shares ≈ discrete normal (few novices, many capable, few specialists).
+# dps_mult scales REFERENCE_DPS; hour_weight scales effort index (specialist hour ≠ novice hour).
+SPECIALTY = (
+    {"id": "novice", "share": 0.12, "dps_mult": 0.35, "hour_weight": 0.5},
+    {"id": "capable", "share": 0.50, "dps_mult": 1.0, "hour_weight": 1.0},
+    {"id": "advanced", "share": 0.26, "dps_mult": 2.5, "hour_weight": 2.5},
+    {"id": "specialist", "share": 0.12, "dps_mult": 5.0, "hour_weight": 5.0},
+)
+SPECIALTY_INDEX = {s["id"]: i for i, s in enumerate(SPECIALTY)}
+
+# HP percentile cutoffs among permanent-farm mobs → max HP each tier can clear.
+# novice ≤ p40, capable ≤ p70, advanced ≤ p92, specialist = rest
+HP_TIER_PERCENTILES = (0.40, 0.70, 0.92)
+
 ACCESS_WEIGHT = {
     "field": 1.0,
     "dungeon": 0.85,
@@ -103,7 +119,6 @@ def _as_float(value: Any, default: float | None = None) -> float | None:
 
 
 def _chance_to_p(chance: Any, unit: str | None) -> float | None:
-    """Normalize stored chance to probability in [0, 1]."""
     if chance is None:
         return None
     try:
@@ -121,7 +136,6 @@ def _chance_to_p(chance: Any, unit: str | None) -> float | None:
         return min(1.0, c / 100.0)
     if u in {"fraction", "unit", "probability"}:
         return min(1.0, c if c <= 1.0 else c / 10000.0)
-    # Heuristic: values > 1 look like per_10000 (common in this dataset)
     if c > 1.0:
         return min(1.0, c / 10000.0)
     return min(1.0, c)
@@ -130,9 +144,7 @@ def _chance_to_p(chance: Any, unit: str | None) -> float | None:
 def _percentile_rank(sorted_vals: list[float], value: float | None) -> float | None:
     if value is None or not sorted_vals:
         return None
-    # fraction of values strictly less + half of equals
-    lo = 0
-    hi = len(sorted_vals)
+    lo, hi = 0, len(sorted_vals)
     while lo < hi:
         mid = (lo + hi) // 2
         if sorted_vals[mid] < value:
@@ -156,6 +168,20 @@ def _tier(percentile: float | None, bands: tuple[tuple[float, str], ...], defaul
     return bands[-1][1]
 
 
+def _percentile_value(sorted_vals: list[float], p: float) -> float | None:
+    if not sorted_vals:
+        return None
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    idx = p * (len(sorted_vals) - 1)
+    lo = int(math.floor(idx))
+    hi = int(math.ceil(idx))
+    if lo == hi:
+        return sorted_vals[lo]
+    w = idx - lo
+    return sorted_vals[lo] * (1 - w) + sorted_vals[hi] * w
+
+
 def _map_channel(maps: dict[str, dict[str, Any]], map_id: str | None) -> str:
     if not map_id:
         return "other"
@@ -168,8 +194,6 @@ def _map_channel(maps: dict[str, dict[str, Any]], map_id: str | None) -> str:
         return "quest"
     if m.get("is_dungeon"):
         return "dungeon"
-    if m.get("is_town"):
-        return "field"
     return "field"
 
 
@@ -184,11 +208,7 @@ def _effective_sources(lambdas: list[float]) -> float | None:
     return (s * s) / s2
 
 
-def _combat_threat(
-    mob: dict[str, Any],
-    skill_count: int,
-    summon_count: int,
-) -> float | None:
+def _combat_threat(mob: dict[str, Any], skill_count: int, summon_count: int) -> float | None:
     hp = _as_float(mob.get("hp_effective"))
     if hp is None or hp < 0:
         if mob.get("hp_status") == "not_extractable":
@@ -209,16 +229,29 @@ def _combat_threat(
     )
 
 
-def _kills_per_hour(hp: float | None) -> float | None:
+def _kills_per_hour(hp: float | None, dps_mult: float = 1.0) -> float | None:
     if hp is None or hp < 0:
         return None
-    ttk = (hp / REFERENCE_DPS) + KILL_GAP_SECONDS
+    dps = REFERENCE_DPS * dps_mult
+    if dps <= 0:
+        return None
+    ttk = (hp / dps) + KILL_GAP_SECONDS
     if ttk <= 0:
         return None
     return 3600.0 / ttk
 
 
-def _utility_tags(item: dict[str, Any], fan_in_craft: int, fan_in_barter: int, fan_in_box: int) -> list[str]:
+def _clamp_specialty(idx: int) -> int:
+    return max(0, min(len(SPECIALTY) - 1, idx))
+
+
+def _farmer_pool_share(required_idx: int) -> float:
+    return sum(s["share"] for i, s in enumerate(SPECIALTY) if i >= required_idx)
+
+
+def _utility_tags(
+    item: dict[str, Any], fan_in_craft: int, fan_in_barter: int, fan_in_box: int
+) -> list[str]:
     tags: list[str] = []
     t = str(item.get("type") or "")
     tl = t.lower()
@@ -226,9 +259,9 @@ def _utility_tags(item: dict[str, Any], fan_in_craft: int, fan_in_barter: int, f
         tags.append("cosmetic")
     if tl == "card":
         tags.append("combat")
-    elif tl in {"weapon", "armor", "shadowgear", "shadowgear"}:
+    elif tl in {"weapon", "armor", "shadowgear"}:
         tags.append("combat")
-    elif tl in {"healing", "usable", "delayconsume", "delayconsume"}:
+    elif tl in {"healing", "usable", "delayconsume"}:
         tags.append("consumable")
     elif tl == "ammo":
         tags.append("combat")
@@ -248,7 +281,6 @@ def _utility_tags(item: dict[str, Any], fan_in_craft: int, fan_in_barter: int, f
         tags.append("box_content")
     if fan_in_craft + fan_in_barter >= 5:
         tags.append("strategic")
-    # unique preserve order
     seen: set[str] = set()
     out: list[str] = []
     for tag in tags:
@@ -294,7 +326,6 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
     mobs = _load_jsonl_map(reports / "mobs.jsonl", "mob_id")
     maps = _load_jsonl_map(reports / "maps.jsonl", "map_id")
 
-    # Distances from hub
     friction_from_hub: dict[str, float] = {}
     hops_from_hub: dict[str, int] = {}
     for row in _iter_jsonl(reports / "map_distances.jsonl"):
@@ -308,7 +339,18 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
     friction_from_hub[HUB_MAP] = 0.0
     hops_from_hub[HUB_MAP] = 0
 
-    # Skill / summon counts
+    # Quest gate baseline = 2 × max friction among openly accessible non-quest maps
+    open_frictions: list[float] = []
+    for mid, fr in friction_from_hub.items():
+        m = maps.get(mid) or {}
+        if m.get("is_accessible") is False:
+            continue
+        if m.get("is_quest_map") or m.get("is_instance"):
+            continue
+        open_frictions.append(fr)
+    max_open_friction = max(open_frictions) if open_frictions else 1.0
+    quest_friction_gate = 2.0 * max_open_friction
+
     skill_counts: dict[int, int] = defaultdict(int)
     for row in _iter_jsonl(reports / "mob_skills.jsonl"):
         mid = _as_int(row.get("mob_id"), None)
@@ -323,37 +365,10 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         if mid is not None:
             summon_counts[mid] += 1
 
-    # --- acq_mobs ---
-    acq_mobs: list[dict[str, Any]] = []
-    mob_metrics: dict[int, dict[str, Any]] = {}
-    for mob_id, mob in mobs.items():
-        mid = int(mob_id)
-        hp = _as_float(mob.get("hp_effective"))
-        if hp is None:
-            hp = _as_float(mob.get("hp_base"))
-        threat = _combat_threat(mob, skill_counts.get(mid, 0), summon_counts.get(mid, 0))
-        kph = _kills_per_hour(hp)
-        row = {
-            "mob_id": mid,
-            "aegis_name": mob.get("aegis_name"),
-            "level": mob.get("level"),
-            "hp_effective": hp,
-            "hp_status": mob.get("hp_status"),
-            "is_boss": 1
-            if (mob.get("is_mvp") or str(mob.get("mob_class") or "") == "Boss")
-            else 0,
-            "skill_count": skill_counts.get(mid, 0),
-            "summon_count": summon_counts.get(mid, 0),
-            "combat_threat": None if threat is None else round(threat, 6),
-            "kills_per_hour": None if kph is None else round(kph, 6),
-
-        }
-        mob_metrics[mid] = row
-        acq_mobs.append(row)
-
-    # Spawn capacity: (mob_id, map_id) → encounters/hour, channel, bossish
+    # Spawn capacity first (needed for specialty rarity bumps + farm HP set)
     spawn_capacity: dict[tuple[int, str], dict[str, Any]] = {}
-    mob_total_encounters: dict[int, float] = defaultdict(float)
+    mob_has_permanent: set[int] = set()
+    mob_boss_permanent: set[int] = set()
     for row in _iter_jsonl(reports / "spawns.jsonl"):
         if row.get("spawn_type") not in FARM_SPAWN_TYPES:
             continue
@@ -367,47 +382,111 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         amount = max(1, _as_int(row.get("amount"), 1) or 1)
         rmin = _as_int(row.get("respawn_min"), None)
         rmax = _as_int(row.get("respawn_max"), None)
-        unit = row.get("respawn_unit")
         if rmin is None:
-            respawn_ms = DEFAULT_PERMANENT_RESPAWN_MS
+            respawn_ms = float(DEFAULT_PERMANENT_RESPAWN_MS)
             respawn_assumed = 1
         else:
-            # Prefer average when max present
-            if rmax is not None and rmax > 0:
-                respawn_ms = (rmin + rmax) / 2.0
-            else:
-                respawn_ms = float(rmin)
-            if unit and str(unit) != "ms":
-                # unexpected; treat as ms anyway (dataset uses ms)
-                pass
+            respawn_ms = float((rmin + rmax) / 2.0) if rmax and rmax > 0 else float(rmin)
             respawn_assumed = 0
-        respawn_s = max(respawn_ms / 1000.0, 0.001)
-        encounters = amount * 3600.0 / respawn_s
+        encounters = amount * 3600.0 / max(respawn_ms / 1000.0, 0.001)
         channel = _map_channel(maps, map_id)
         key = (mid, map_id)
         cur = spawn_capacity.get(key)
+        bossish = 1 if (row.get("spawn_kind") == "boss_monster" or row.get("boss_flag")) else 0
         if cur is None:
             spawn_capacity[key] = {
                 "encounters_per_hour": encounters,
                 "channel": channel,
                 "access_weight": ACCESS_WEIGHT.get(channel, 0.5),
                 "respawn_assumed": respawn_assumed,
-                "boss_spawn": 1
-                if (row.get("spawn_kind") == "boss_monster" or row.get("boss_flag"))
-                else 0,
+                "boss_spawn": bossish,
             }
         else:
             cur["encounters_per_hour"] += encounters
             cur["respawn_assumed"] = max(cur["respawn_assumed"], respawn_assumed)
-            if row.get("spawn_kind") == "boss_monster" or row.get("boss_flag"):
+            if bossish:
                 cur["boss_spawn"] = 1
-        # open supply only weights non-zero access
-        w = ACCESS_WEIGHT.get(channel, 0.5)
-        mob_total_encounters[mid] += encounters * w
+        mob_has_permanent.add(mid)
+        if bossish:
+            mob_boss_permanent.add(mid)
 
-    # Dependency fan-in / craft edges
+    # HP thresholds from permanent-farm mobs
+    farm_hps: list[float] = []
+    for mid in mob_has_permanent:
+        mob = mobs.get(mid) or {}
+        hp = _as_float(mob.get("hp_effective"))
+        if hp is None:
+            hp = _as_float(mob.get("hp_base"))
+        if hp is not None and hp >= 0:
+            farm_hps.append(hp)
+    farm_hps.sort()
+    hp_cuts = [
+        _percentile_value(farm_hps, p) or 0.0 for p in HP_TIER_PERCENTILES
+    ]
+
+    def _specialty_for_mob(mob: dict[str, Any], mid: int) -> tuple[str, int, float]:
+        hp = _as_float(mob.get("hp_effective"))
+        if hp is None:
+            hp = _as_float(mob.get("hp_base"))
+        is_boss = bool(mob.get("is_mvp")) or str(mob.get("mob_class") or "") == "Boss"
+        # Base index from HP
+        if hp is None:
+            idx = 1  # capable default when HP unknown
+        elif hp <= hp_cuts[0]:
+            idx = 0
+        elif hp <= hp_cuts[1]:
+            idx = 1
+        elif hp <= hp_cuts[2]:
+            idx = 2
+        else:
+            idx = 3
+        if is_boss or mid in mob_boss_permanent:
+            idx += 1
+        idx = _clamp_specialty(idx)
+        share = _farmer_pool_share(idx)
+        return SPECIALTY[idx]["id"], idx, share
+
+    # --- acq_mobs ---
+    acq_mobs: list[dict[str, Any]] = []
+    mob_metrics: dict[int, dict[str, Any]] = {}
+    for mob_id, mob in mobs.items():
+        mid = int(mob_id)
+        hp = _as_float(mob.get("hp_effective"))
+        if hp is None:
+            hp = _as_float(mob.get("hp_base"))
+        threat = _combat_threat(mob, skill_counts.get(mid, 0), summon_counts.get(mid, 0))
+        spec_id, spec_idx, pool = _specialty_for_mob(mob, mid)
+        kph_by_tier = {
+            s["id"]: _kills_per_hour(hp, s["dps_mult"]) for s in SPECIALTY
+        }
+        # Reference kills = minimum capable tier
+        kph_ref = kph_by_tier.get(spec_id)
+        row = {
+            "mob_id": mid,
+            "aegis_name": mob.get("aegis_name"),
+            "level": mob.get("level"),
+            "hp_effective": hp,
+            "hp_status": mob.get("hp_status"),
+            "is_boss": 1
+            if (mob.get("is_mvp") or str(mob.get("mob_class") or "") == "Boss")
+            else 0,
+            "skill_count": skill_counts.get(mid, 0),
+            "summon_count": summon_counts.get(mid, 0),
+            "combat_threat": None if threat is None else round(threat, 6),
+            "specialty_tier": spec_id,
+            "specialty_index": spec_idx,
+            "farmer_pool_share": round(pool, 6),
+            "kills_per_hour": None if kph_ref is None else round(kph_ref, 6),
+            "kills_per_hour_by_tier": {
+                k: (None if v is None else round(v, 6)) for k, v in kph_by_tier.items()
+            },
+        }
+        mob_metrics[mid] = row
+        acq_mobs.append(row)
+
+    # Dependencies / recipes / boxes / barters / shops
     fan_in: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    craft_mats: dict[str, list[dict[str, Any]]] = defaultdict(list)  # recipe_id → mats
+    craft_mats: dict[str, list[dict[str, Any]]] = defaultdict(list)
     recipes_by_result: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for row in _iter_jsonl(reports / "recipe_materials.jsonl"):
         rid = row.get("recipe_id")
@@ -421,8 +500,6 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         kind = str(row.get("dependency_kind") or "")
         to_id = _as_int(row.get("to_item_id"), None)
         from_id = _as_int(row.get("from_item_id"), None)
-        # craft/barter: from=material consumed, to=result/offer
-        # box_contains: from=opener/box item, to=content
         if kind == "craft_consume" and from_id is not None:
             fan_in[from_id]["craft"] += 1
         elif kind == "barter_consume" and from_id is not None:
@@ -432,16 +509,11 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         elif kind == "combo_member" and to_id is not None:
             fan_in[to_id]["combo"] += 1
 
-    # Boxes
     box_rewards_by_item: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    box_rewards_by_box: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in _iter_jsonl(reports / "box_rewards.jsonl"):
         iid = _as_int(row.get("item_id"), None)
-        bid = row.get("box_id")
         if iid is not None:
             box_rewards_by_item[iid].append(row)
-        if bid:
-            box_rewards_by_box[str(bid)].append(row)
     openers_by_box: dict[str, list[int]] = defaultdict(list)
     for row in _iter_jsonl(reports / "box_item_links.jsonl"):
         bid = row.get("box_id")
@@ -449,9 +521,8 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         if bid and oid is not None:
             openers_by_box[str(bid)].append(oid)
 
-    # Barters: offer item ← required items
     barter_offers: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    barter_reqs: dict[str, list[dict[str, Any]]] = defaultdict(list)  # barter_item_id → reqs
+    barter_reqs: dict[str, list[dict[str, Any]]] = defaultdict(list)
     barter_meta = _load_jsonl_map(reports / "barters.jsonl", "barter_id")
     for row in _iter_jsonl(reports / "barter_required_items.jsonl"):
         bi = row.get("barter_item_id")
@@ -462,7 +533,6 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         if iid is not None:
             barter_offers[iid].append(row)
 
-    # Shops
     shops = _load_jsonl_map(reports / "npc_shops.jsonl", "shop_id")
     shop_items_by_item: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for row in _iter_jsonl(reports / "npc_shop_items.jsonl"):
@@ -470,7 +540,6 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         if iid is not None:
             shop_items_by_item[iid].append(row)
 
-    # --- Build farm routes from drops ---
     routes: list[dict[str, Any]] = []
     routes_by_item: dict[int, list[dict[str, Any]]] = defaultdict(list)
 
@@ -484,39 +553,46 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
                 "map_id": None,
                 "access_reachable": 0,
                 "access_friction": None,
+                "access_friction_effective": None,
                 "access_hops": None,
                 "access_channel": "other",
                 "access_weight": 0.0,
+                "quest_gated": 0,
             }
         mid = str(map_id)
-        reachable = 1 if mid in friction_from_hub else 0
-        # Maps marked inaccessible stay unreachable even if distance exists
         mrow = maps.get(mid) or {}
+        reachable = 1 if mid in friction_from_hub else 0
         if mrow.get("is_accessible") is False:
             reachable = 0
         channel = _map_channel(maps, mid)
+        raw = friction_from_hub.get(mid) if reachable else None
+        quest_gated = 1 if mrow.get("is_quest_map") else 0
+        if quest_gated and reachable:
+            # Quest access baseline: double the hardest open-world friction
+            eff = quest_friction_gate if raw is None else max(raw, quest_friction_gate)
+        else:
+            eff = raw
         return {
             "map_id": mid,
             "access_reachable": reachable,
-            "access_friction": friction_from_hub.get(mid) if reachable else None,
+            "access_friction": raw,
+            "access_friction_effective": eff,
             "access_hops": hops_from_hub.get(mid) if reachable else None,
             "access_channel": channel,
             "access_weight": ACCESS_WEIGHT.get(channel, 0.5) if reachable else 0.0,
+            "quest_gated": quest_gated,
         }
 
+    # --- Farm drop routes ---
     for drop in _iter_jsonl(reports / "drops.jsonl"):
         item_id = _as_int(drop.get("item_id"), None)
         mob_id = _as_int(drop.get("mob_id"), None)
-        if item_id is None or mob_id is None:
-            continue
-        if item_id not in items:
+        if item_id is None or mob_id is None or item_id not in items:
             continue
         p = _chance_to_p(drop.get("chance_effective"), drop.get("rate_unit"))
         qty = 1.0
         is_map = bool(drop.get("is_map_bonus") or drop.get("drop_category") == "map_specific")
         map_filter = str(drop["map_id"]) if drop.get("map_id") else None
-
-        # Candidate spawn sites
         sites: list[tuple[str, dict[str, Any]]] = []
         if is_map and map_filter:
             cap = spawn_capacity.get((mob_id, map_filter))
@@ -528,101 +604,126 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
                     sites.append((map_id, cap))
 
         mm = mob_metrics.get(mob_id) or {}
-        kph = mm.get("kills_per_hour")
+        spec_id = mm.get("specialty_tier") or "capable"
+        spec_idx = int(mm.get("specialty_index") or 1)
+        pool = float(mm.get("farmer_pool_share") or _farmer_pool_share(spec_idx))
+        scarcity = min(20.0, 1.0 / pool) if pool > 0 else 20.0
+        kph_by = mm.get("kills_per_hour_by_tier") or {}
+        kph_ref = mm.get("kills_per_hour")
         threat = mm.get("combat_threat")
+        hour_weight = float(SPECIALTY[spec_idx]["hour_weight"])
 
         if not sites:
-            # Drop exists but no permanent farm spawn — still record unreachable farm route
             access = _access_fields(map_filter)
-            rid = _eid("route", "mob_drop", drop.get("drop_id"), "nospawn")
-            row = {
-                "route_id": rid,
-                "item_id": item_id,
-                "route_kind": "map_drop" if is_map else "mob_drop",
-                "source_ref": str(drop.get("drop_id")),
-                "mob_id": mob_id,
-                "npc_id": None,
-                "box_id": None,
-                "recipe_id": None,
-                "barter_item_id": None,
-                "probability": None if p is None else round(p, 10),
-                "probability_status": "known" if p is not None else "unknown",
-                "quantity_expected": None if p is None else round(p * qty, 10),
-                "spawn_encounters_per_hour": None,
-                "combat_threat": threat,
-                "kills_per_hour_cap": kph,
-                "items_per_hour": None,
-                "hours_per_item": None,
-                "shop_price": None,
-                "confidence": 0.35,
-                "flags": ["no_permanent_spawn"],
-
-                **access,
-            }
-            _add_route(row)
+            _add_route(
+                {
+                    "route_id": _eid("route", "mob_drop", drop.get("drop_id"), "nospawn"),
+                    "item_id": item_id,
+                    "route_kind": "map_drop" if is_map else "mob_drop",
+                    "source_ref": str(drop.get("drop_id")),
+                    "mob_id": mob_id,
+                    "npc_id": None,
+                    "box_id": None,
+                    "recipe_id": None,
+                    "barter_item_id": None,
+                    "probability": None if p is None else round(p, 10),
+                    "probability_status": "known" if p is not None else "unknown",
+                    "quantity_expected": None if p is None else round(p * qty, 10),
+                    "spawn_encounters_per_hour": None,
+                    "combat_threat": threat,
+                    "specialty_tier": spec_id,
+                    "farmer_pool_share": round(pool, 6),
+                    "scarcity_factor": round(scarcity, 6),
+                    "kills_per_hour_cap": kph_ref,
+                    "items_per_hour": None,
+                    "items_per_hour_population": None,
+                    "hours_per_item": None,
+                    "shop_price": None,
+                    "confidence": 0.35,
+                    "flags": ["no_permanent_spawn"],
+                    **access,
+                }
+            )
             continue
 
         for map_id, cap in sites:
             access = _access_fields(map_id)
             encounters = float(cap["encounters_per_hour"])
-            # Combat-limited throughput on this site
-            if kph is not None:
-                throughput = min(encounters, float(kph))
-            else:
-                throughput = encounters
             w = float(access["access_weight"] or 0.0)
-            if not access["access_reachable"]:
-                iph = None
-                hpi = None
-                conf = 0.4
-                flags = ["unreachable_from_hub"]
-            elif p is None:
-                iph = None
-                hpi = None
-                conf = 0.4
-                flags = ["unknown_probability"]
-            else:
-                iph = w * throughput * p * qty
-                hpi = (1.0 / iph) if iph > 0 else None
-                conf = 0.9
-                flags = []
-                if cap.get("respawn_assumed"):
-                    flags.append("respawn_assumed")
-                    conf -= 0.05
-                if kph is None:
-                    flags.append("hp_unknown_no_kill_cap")
-                    conf -= 0.1
+            flags: list[str] = []
+            conf = 0.9
+            if cap.get("respawn_assumed"):
+                flags.append("respawn_assumed")
+                conf -= 0.05
             if cap.get("boss_spawn"):
                 flags.append("boss_spawn")
-            rid = _eid("route", "mob_drop", drop.get("drop_id"), map_id)
-            row = {
-                "route_id": rid,
-                "item_id": item_id,
-                "route_kind": "map_drop" if is_map else "mob_drop",
-                "source_ref": str(drop.get("drop_id")),
-                "mob_id": mob_id,
-                "npc_id": None,
-                "box_id": None,
-                "recipe_id": None,
-                "barter_item_id": None,
-                "probability": None if p is None else round(p, 10),
-                "probability_status": "known" if p is not None else "unknown",
-                "quantity_expected": None if p is None else round(p * qty, 10),
-                "spawn_encounters_per_hour": round(encounters, 6),
-                "combat_threat": threat,
-                "kills_per_hour_cap": None if kph is None else round(float(kph), 6),
-                "items_per_hour": None if iph is None else round(iph, 8),
-                "hours_per_item": None if hpi is None else round(hpi, 8),
-                "shop_price": None,
-                "confidence": round(max(0.05, conf), 3),
-                "flags": flags,
+            if access.get("quest_gated"):
+                flags.append("quest_gated")
 
-                **access,
-            }
-            _add_route(row)
+            iph = None
+            iph_pop = None
+            hpi = None
+            if not access["access_reachable"]:
+                flags.append("unreachable_from_hub")
+                conf = 0.4
+            elif p is None:
+                flags.append("unknown_probability")
+                conf = 0.4
+            else:
+                # Personal throughput: minimum specialty that can kill
+                if kph_ref is not None:
+                    throughput = min(encounters, float(kph_ref))
+                else:
+                    throughput = encounters
+                    flags.append("hp_unknown_no_kill_cap")
+                    conf -= 0.1
+                iph = w * throughput * p * qty
+                hpi = (1.0 / iph) if iph > 0 else None
+                # Population-weighted supply: each capable tier contributes share * λ_t
+                pop = 0.0
+                for i, s in enumerate(SPECIALTY):
+                    if i < spec_idx:
+                        continue
+                    kph_t = kph_by.get(s["id"])
+                    if kph_t is None:
+                        thr_t = encounters
+                    else:
+                        thr_t = min(encounters, float(kph_t))
+                    pop += float(s["share"]) * w * thr_t * p * qty
+                iph_pop = pop
 
-    # Shop routes — JSONL may repeat the same shop_id+item_id (list_index is sync-only).
-    # Keep one route per (shop_id, item_id): lowest positive price_effective.
+            _add_route(
+                {
+                    "route_id": _eid("route", "mob_drop", drop.get("drop_id"), map_id),
+                    "item_id": item_id,
+                    "route_kind": "map_drop" if is_map else "mob_drop",
+                    "source_ref": str(drop.get("drop_id")),
+                    "mob_id": mob_id,
+                    "npc_id": None,
+                    "box_id": None,
+                    "recipe_id": None,
+                    "barter_item_id": None,
+                    "probability": None if p is None else round(p, 10),
+                    "probability_status": "known" if p is not None else "unknown",
+                    "quantity_expected": None if p is None else round(p * qty, 10),
+                    "spawn_encounters_per_hour": round(encounters, 6),
+                    "combat_threat": threat,
+                    "specialty_tier": spec_id,
+                    "farmer_pool_share": round(pool, 6),
+                    "scarcity_factor": round(scarcity, 6),
+                    "kills_per_hour_cap": None if kph_ref is None else round(float(kph_ref), 6),
+                    "items_per_hour": None if iph is None else round(iph, 8),
+                    "items_per_hour_population": None if iph_pop is None else round(iph_pop, 8),
+                    "hours_per_item": None if hpi is None else round(hpi, 8),
+                    "hour_weight": hour_weight,
+                    "shop_price": None,
+                    "confidence": round(max(0.05, conf), 3),
+                    "flags": flags,
+                    **access,
+                }
+            )
+
+    # --- Shop routes (deduped) ---
     best_shops: dict[tuple[Any, int], dict[str, Any]] = {}
     for item_id, srows in shop_items_by_item.items():
         if item_id not in items:
@@ -645,15 +746,14 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
 
     for (shop_id, item_id), srow in best_shops.items():
         shop = shops.get(shop_id) or {}
-        map_id = shop.get("map_id")
-        access = _access_fields(map_id if map_id else None)
+        access = _access_fields(shop.get("map_id"))
         price = srow.get("_price")
+        # Shop effort index only (not used as farm hours for specialty)
         hpi = None
         if price is not None and access["access_reachable"]:
-            hpi = float(price) / float(ZENY_PER_HOUR)
-        rid = _eid("route", "npc_shop", shop_id, item_id)
+            hpi = float(price) / float(ZENY_PER_HOUR_REF)
         row = {
-            "route_id": rid,
+            "route_id": _eid("route", "npc_shop", shop_id, item_id),
             "item_id": item_id,
             "route_kind": "npc_shop",
             "source_ref": f"{shop_id}:{item_id}",
@@ -667,13 +767,17 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "quantity_expected": 1.0,
             "spawn_encounters_per_hour": None,
             "combat_threat": None,
+            "specialty_tier": None,
+            "farmer_pool_share": None,
+            "scarcity_factor": None,
             "kills_per_hour_cap": None,
             "items_per_hour": None if hpi is None or hpi <= 0 else round(1.0 / hpi, 8),
+            "items_per_hour_population": None,
             "hours_per_item": None if hpi is None else round(hpi, 8),
+            "hour_weight": 1.0,
             "shop_price": price,
             "confidence": 0.95 if price is not None else 0.7,
             "flags": [] if price is not None else ["missing_price"],
-
             **access,
         }
         if not access["access_reachable"]:
@@ -681,7 +785,7 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             row["confidence"] = 0.5
         _add_route(row)
 
-    # Quest / npc reward routes (availability only — no reliable rate)
+    # Quest / npc reward — availability only
     for acq in _iter_jsonl(reports / "acquisition_outputs.jsonl"):
         st = acq.get("source_type")
         if st not in {"quest_drop", "npc_reward"}:
@@ -691,52 +795,67 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             continue
         access = _access_fields(acq.get("map_id"))
         p = _chance_to_p(acq.get("probability"), acq.get("probability_unit"))
-        rid = _eid("route", st, acq.get("acquisition_output_id"), acq.get("list_index"))
-        row = {
-            "route_id": rid,
-            "item_id": item_id,
-            "route_kind": st,
-            "source_ref": str(acq.get("source_ref") or acq.get("acquisition_output_id")),
-            "mob_id": _as_int(acq.get("mob_id"), None),
-            "npc_id": acq.get("npc_id"),
-            "box_id": None,
-            "recipe_id": None,
-            "barter_item_id": None,
-            "probability": None if p is None else round(p, 10),
-            "probability_status": "known" if p is not None else "unknown",
-            "quantity_expected": None,
-            "spawn_encounters_per_hour": None,
-            "combat_threat": None,
-            "kills_per_hour_cap": None,
-            "items_per_hour": None,
-            "hours_per_item": None,
-            "shop_price": None,
-            "confidence": 0.45 if p is not None else 0.3,
-            "flags": ["no_throughput_model"],
+        _add_route(
+            {
+                "route_id": _eid("route", st, acq.get("acquisition_output_id"), acq.get("list_index")),
+                "item_id": item_id,
+                "route_kind": st,
+                "source_ref": str(acq.get("source_ref") or acq.get("acquisition_output_id")),
+                "mob_id": _as_int(acq.get("mob_id"), None),
+                "npc_id": acq.get("npc_id"),
+                "box_id": None,
+                "recipe_id": None,
+                "barter_item_id": None,
+                "probability": None if p is None else round(p, 10),
+                "probability_status": "known" if p is not None else "unknown",
+                "quantity_expected": None,
+                "spawn_encounters_per_hour": None,
+                "combat_threat": None,
+                "specialty_tier": None,
+                "farmer_pool_share": None,
+                "scarcity_factor": None,
+                "kills_per_hour_cap": None,
+                "items_per_hour": None,
+                "items_per_hour_population": None,
+                "hours_per_item": None,
+                "hour_weight": None,
+                "shop_price": None,
+                "confidence": 0.45 if p is not None else 0.3,
+                "flags": ["no_throughput_model"],
+                **access,
+            }
+        )
 
-            **access,
-        }
-        _add_route(row)
+    hours_cache: dict[int, float | None] = {}
+    visiting: set[int] = set()
 
-    # Memoized best farm hours (direct farm routes only) for indirect resolution
-    def _best_direct_farm_hours(item_id: int) -> tuple[float | None, dict[str, Any] | None]:
-        best_h: float | None = None
-        best_r: dict[str, Any] | None = None
+    def _best_direct_farm_hours(item_id: int) -> float | None:
+        best = None
         for r in routes_by_item.get(item_id, []):
             if r["route_kind"] not in {"mob_drop", "map_drop"}:
                 continue
             h = r.get("hours_per_item")
             if h is None:
                 continue
-            if best_h is None or h < best_h:
-                best_h = h
-                best_r = r
-        return best_h, best_r
+            if best is None or h < best:
+                best = float(h)
+        return best
 
-    hours_cache: dict[int, float | None] = {}
-    visiting: set[int] = set()
+    def _best_shop_eq_hours(item_id: int) -> float | None:
+        best = None
+        for r in routes_by_item.get(item_id, []):
+            if r["route_kind"] != "npc_shop":
+                continue
+            price = r.get("shop_price")
+            if price is None:
+                continue
+            eq = float(price) / float(ZENY_PER_HOUR_REF)
+            if best is None or eq < best:
+                best = eq
+        return best
 
     def _resolve_hours(item_id: int, depth: int = 0) -> float | None:
+        """Effort hours (farm/craft/box/barter). Shop contributes price/ref as fallback."""
         if item_id in hours_cache:
             return hours_cache[item_id]
         if item_id in visiting or depth > MAX_INDIRECT_DEPTH:
@@ -744,26 +863,13 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         visiting.add(item_id)
         candidates: list[float] = []
 
-        # Direct farm
-        h_farm, _ = _best_direct_farm_hours(item_id)
+        h_farm = _best_direct_farm_hours(item_id)
         if h_farm is not None:
             candidates.append(h_farm)
+        h_shop = _best_shop_eq_hours(item_id)
+        if h_shop is not None:
+            candidates.append(h_shop)
 
-        # Shop: convert zeny price to equivalent hours (never 0 — keeps craft chains honest)
-        shop_eq: float | None = None
-        for r in routes_by_item.get(item_id, []):
-            if r["route_kind"] != "npc_shop":
-                continue
-            price = r.get("shop_price")
-            if price is None:
-                continue
-            eq = float(price) / float(ZENY_PER_HOUR)
-            if shop_eq is None or eq < shop_eq:
-                shop_eq = eq
-        if shop_eq is not None:
-            candidates.append(shop_eq)
-
-        # Craft
         for recipe in recipes_by_result.get(item_id, []):
             status = recipe.get("success_status")
             sp = _chance_to_p(recipe.get("success_chance"), recipe.get("success_chance_unit"))
@@ -788,7 +894,6 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             if ok:
                 candidates.append(mat_hours / sp)
 
-        # Box: opener hours / p
         for reward in box_rewards_by_item.get(item_id, []):
             bid = reward.get("box_id")
             if not bid:
@@ -804,7 +909,7 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             openers = openers_by_box.get(str(bid), [])
             if not openers:
                 continue
-            opener_h: float | None = None
+            opener_h = None
             for oid in openers:
                 oh = _resolve_hours(oid, depth + 1)
                 if oh is None:
@@ -813,9 +918,9 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
                     opener_h = oh
             if opener_h is not None:
                 amt = _as_float(reward.get("amount"), 1.0) or 1.0
+                # hours(box) / p(item) / amount
                 candidates.append((opener_h / p) / max(amt, 1.0))
 
-        # Barter
         for offer in barter_offers.get(item_id, []):
             bi = str(offer.get("barter_item_id") or "")
             reqs = barter_reqs.get(bi, [])
@@ -837,15 +942,21 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             if ok:
                 zeny = _as_int(offer.get("zeny"), 0) or 0
                 if zeny > 0:
-                    total += float(zeny) / float(ZENY_PER_HOUR)
+                    total += float(zeny) / float(ZENY_PER_HOUR_REF)
                 candidates.append(total)
 
         visiting.discard(item_id)
         best = min(candidates) if candidates else None
-        hours_cache[item_id] = best
+        # Do not cache None — openers may become resolvable after other chains fill in.
+        if best is not None:
+            hours_cache[item_id] = best
         return best
 
-    # Materialize craft / box / barter routes with resolved hours
+    # Seed cache from direct farm/shop before multi-pass boxes
+    for iid in items:
+        _resolve_hours(int(iid))
+
+    # Craft routes
     for item_id, recipe_list in recipes_by_result.items():
         if item_id not in items:
             continue
@@ -879,107 +990,151 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
                 else:
                     flags.append("unresolved_materials")
                     conf = 0.4
-            route = {
-                "route_id": _eid("route", "crafting", rid, item_id),
-                "item_id": item_id,
-                "route_kind": "crafting",
-                "source_ref": rid,
-                "mob_id": None,
-                "npc_id": None,
-                "box_id": None,
-                "recipe_id": rid,
-                "barter_item_id": None,
-                "probability": None if sp is None else round(sp, 10),
-                "probability_status": (
-                    "known"
-                    if sp is not None and status != "variable"
-                    else "unknown"
-                ),
-                "quantity_expected": None if sp is None else round(sp * (_as_float(recipe.get("result_amount"), 1.0) or 1.0), 10),
-                "spawn_encounters_per_hour": None,
-                "combat_threat": None,
-                "kills_per_hour_cap": None,
-                "items_per_hour": None if hpi is None or hpi <= 0 else round(1.0 / hpi, 8),
-                "hours_per_item": None if hpi is None else round(hpi, 8),
-                "shop_price": None,
-                "confidence": conf,
-                "flags": flags,
+            _add_route(
+                {
+                    "route_id": _eid("route", "crafting", rid, item_id),
+                    "item_id": item_id,
+                    "route_kind": "crafting",
+                    "source_ref": rid,
+                    "mob_id": None,
+                    "npc_id": None,
+                    "box_id": None,
+                    "recipe_id": rid,
+                    "barter_item_id": None,
+                    "probability": None if sp is None else round(sp, 10),
+                    "probability_status": (
+                        "known" if sp is not None and status != "variable" else "unknown"
+                    ),
+                    "quantity_expected": None
+                    if sp is None
+                    else round(sp * (_as_float(recipe.get("result_amount"), 1.0) or 1.0), 10),
+                    "spawn_encounters_per_hour": None,
+                    "combat_threat": None,
+                    "specialty_tier": None,
+                    "farmer_pool_share": None,
+                    "scarcity_factor": None,
+                    "kills_per_hour_cap": None,
+                    "items_per_hour": None if hpi is None or hpi <= 0 else round(1.0 / hpi, 8),
+                    "items_per_hour_population": None,
+                    "hours_per_item": None if hpi is None else round(hpi, 8),
+                    "hour_weight": 1.0,
+                    "shop_price": None,
+                    "confidence": conf,
+                    "flags": flags,
+                    **_access_fields(None),
+                }
+            )
 
-                **_access_fields(None),
-            }
-            _add_route(route)
-
-    for item_id, rewards in box_rewards_by_item.items():
-        if item_id not in items:
-            continue
-        for reward in rewards:
-            bid = reward.get("box_id")
-            if not bid:
+    # Box routes — multi-pass: hours(opener) / p(reward)
+    def _build_box_routes() -> int:
+        """Create/update box routes; returns count with hours newly set."""
+        # Remove previous box routes for rebuild of hours fields via replace
+        nonlocal routes
+        kept = [r for r in routes if r["route_kind"] != "box_reward"]
+        for iid, lst in list(routes_by_item.items()):
+            routes_by_item[iid] = [r for r in lst if r["route_kind"] != "box_reward"]
+        routes = kept
+        gained = 0
+        for item_id, rewards in box_rewards_by_item.items():
+            if item_id not in items:
                 continue
-            p = _chance_to_p(reward.get("chance_effective"), reward.get("chance_unit"))
-            flags = []
-            conf = 0.7
-            if p is None:
-                if reward.get("chance_status") == "guaranteed_all":
-                    p = 1.0
-                else:
-                    flags.append("unknown_probability")
-                    conf = 0.35
-            openers = openers_by_box.get(str(bid), [])
-            hpi = None
-            if p is not None and p > 0 and openers:
-                opener_h = None
-                for oid in openers:
-                    oh = _resolve_hours(oid)
-                    if oh is None:
-                        continue
-                    if opener_h is None or oh < opener_h:
-                        opener_h = oh
-                if opener_h is not None:
-                    amt = _as_float(reward.get("amount"), 1.0) or 1.0
-                    hpi = (opener_h / p) / max(amt, 1.0)
-                else:
-                    flags.append("unresolved_opener")
+            for reward in rewards:
+                bid = reward.get("box_id")
+                if not bid:
+                    continue
+                p = _chance_to_p(reward.get("chance_effective"), reward.get("chance_unit"))
+                flags: list[str] = []
+                conf = 0.7
+                if p is None:
+                    if reward.get("chance_status") == "guaranteed_all":
+                        p = 1.0
+                    else:
+                        flags.append("unknown_probability")
+                        conf = 0.35
+                openers = openers_by_box.get(str(bid), [])
+                hpi = None
+                if p is not None and p > 0 and openers:
+                    opener_h = None
+                    for oid in openers:
+                        # Invalidate opener cache so nested boxes can propagate across passes
+                        if oid in hours_cache:
+                            # keep cached if set; _resolve_hours uses cache
+                            pass
+                        oh = _resolve_hours(oid)
+                        if oh is None:
+                            continue
+                        if opener_h is None or oh < opener_h:
+                            opener_h = oh
+                    if opener_h is not None:
+                        amt = _as_float(reward.get("amount"), 1.0) or 1.0
+                        hpi = (opener_h / p) / max(amt, 1.0)
+                        gained += 1
+                    else:
+                        flags.append("unresolved_opener")
+                        conf = min(conf, 0.4)
+                elif not openers:
+                    flags.append("no_opener_link")
                     conf = min(conf, 0.4)
-            elif not openers:
-                flags.append("no_opener_link")
-                conf = min(conf, 0.4)
-            route = {
-                "route_id": _eid("route", "box_reward", bid, item_id, reward.get("reward_id")),
-                "item_id": item_id,
-                "route_kind": "box_reward",
-                "source_ref": str(reward.get("reward_id") or bid),
-                "mob_id": None,
-                "npc_id": None,
-                "box_id": str(bid),
-                "recipe_id": None,
-                "barter_item_id": None,
-                "probability": None if p is None else round(p, 10),
-                "probability_status": "known" if p is not None else "unknown",
-                "quantity_expected": None
-                if p is None
-                else round(p * (_as_float(reward.get("amount"), 1.0) or 1.0), 10),
-                "spawn_encounters_per_hour": None,
-                "combat_threat": None,
-                "kills_per_hour_cap": None,
-                "items_per_hour": None if hpi is None or hpi <= 0 else round(1.0 / hpi, 8),
-                "hours_per_item": None if hpi is None else round(hpi, 8),
-                "shop_price": None,
-                "confidence": conf,
-                "flags": flags,
+                _add_route(
+                    {
+                        "route_id": _eid(
+                            "route", "box_reward", bid, item_id, reward.get("reward_id")
+                        ),
+                        "item_id": item_id,
+                        "route_kind": "box_reward",
+                        "source_ref": str(reward.get("reward_id") or bid),
+                        "mob_id": None,
+                        "npc_id": None,
+                        "box_id": str(bid),
+                        "recipe_id": None,
+                        "barter_item_id": None,
+                        "probability": None if p is None else round(p, 10),
+                        "probability_status": "known" if p is not None else "unknown",
+                        "quantity_expected": None
+                        if p is None
+                        else round(p * (_as_float(reward.get("amount"), 1.0) or 1.0), 10),
+                        "spawn_encounters_per_hour": None,
+                        "combat_threat": None,
+                        "specialty_tier": None,
+                        "farmer_pool_share": None,
+                        "scarcity_factor": None,
+                        "kills_per_hour_cap": None,
+                        "items_per_hour": None if hpi is None or hpi <= 0 else round(1.0 / hpi, 8),
+                        "items_per_hour_population": None,
+                        "hours_per_item": None if hpi is None else round(hpi, 8),
+                        "hour_weight": 1.0,
+                        "shop_price": None,
+                        "confidence": conf,
+                        "flags": flags,
+                        **_access_fields(None),
+                    }
+                )
+                # Refresh cache for this item from box route
+                if hpi is not None:
+                    prev = hours_cache.get(item_id)
+                    if prev is None or hpi < prev:
+                        hours_cache[item_id] = hpi
+        return gained
 
-                **_access_fields(None),
-            }
-            _add_route(route)
+    prev_gained = -1
+    for _pass in range(BOX_RESOLVE_PASSES):
+        # Allow nested box openers to pick up hours discovered last pass
+        hours_cache.clear()
+        gained = _build_box_routes()
+        if gained == prev_gained:
+            break
+        prev_gained = gained
 
+    # Barter routes
     for item_id, offers in barter_offers.items():
         if item_id not in items:
             continue
         for offer in offers:
             bi = str(offer.get("barter_item_id") or "")
             meta = barter_meta.get(offer.get("barter_id")) or {}
-            # barters may lack map; leave access unknown
-            access = _access_fields(meta.get("map_name") if meta.get("map_name") in maps else None)
+            access = _access_fields(
+                meta.get("map_name") if meta.get("map_name") in maps else None
+            )
             reqs = barter_reqs.get(bi, [])
             flags: list[str] = []
             conf = 0.7
@@ -1002,52 +1157,75 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
                         break
                     total += rh * amt
                 if ok:
+                    zeny = _as_int(offer.get("zeny"), 0) or 0
+                    if zeny > 0:
+                        total += float(zeny) / float(ZENY_PER_HOUR_REF)
                     hpi = total
                 else:
                     flags.append("unresolved_requirements")
                     conf = 0.4
             zeny = _as_int(offer.get("zeny"), 0) or 0
-            route = {
-                "route_id": _eid("route", "npc_barter", bi, item_id),
-                "item_id": item_id,
-                "route_kind": "npc_barter",
-                "source_ref": bi,
-                "mob_id": None,
-                "npc_id": meta.get("npc_id"),
-                "box_id": None,
-                "recipe_id": None,
-                "barter_item_id": bi,
-                "probability": 1.0,
-                "probability_status": "guaranteed",
-                "quantity_expected": 1.0,
-                "spawn_encounters_per_hour": None,
-                "combat_threat": None,
-                "kills_per_hour_cap": None,
-                "items_per_hour": None if hpi is None or hpi <= 0 else round(1.0 / hpi, 8),
-                "hours_per_item": None if hpi is None else round(hpi, 8),
-                "shop_price": zeny if zeny > 0 else None,
-                "confidence": conf,
-                "flags": flags,
+            _add_route(
+                {
+                    "route_id": _eid("route", "npc_barter", bi, item_id),
+                    "item_id": item_id,
+                    "route_kind": "npc_barter",
+                    "source_ref": bi,
+                    "mob_id": None,
+                    "npc_id": meta.get("npc_id"),
+                    "box_id": None,
+                    "recipe_id": None,
+                    "barter_item_id": bi,
+                    "probability": 1.0,
+                    "probability_status": "guaranteed",
+                    "quantity_expected": 1.0,
+                    "spawn_encounters_per_hour": None,
+                    "combat_threat": None,
+                    "specialty_tier": None,
+                    "farmer_pool_share": None,
+                    "scarcity_factor": None,
+                    "kills_per_hour_cap": None,
+                    "items_per_hour": None if hpi is None or hpi <= 0 else round(1.0 / hpi, 8),
+                    "items_per_hour_population": None,
+                    "hours_per_item": None if hpi is None else round(hpi, 8),
+                    "hour_weight": 1.0,
+                    "shop_price": zeny if zeny > 0 else None,
+                    "confidence": conf,
+                    "flags": flags,
+                    **access,
+                }
+            )
 
-                **access,
-            }
-            _add_route(route)
+    # Dedup routes
+    uniq_routes: list[dict[str, Any]] = []
+    seen_route_ids: set[str] = set()
+    routes_by_item = defaultdict(list)
+    for r in routes:
+        rid = r["route_id"]
+        if rid in seen_route_ids:
+            continue
+        seen_route_ids.add(rid)
+        uniq_routes.append(r)
+        routes_by_item[int(r["item_id"])].append(r)
+    routes = uniq_routes
 
     # --- Item profiles ---
     acq_items: list[dict[str, Any]] = []
     supply_values: list[float] = []
     hour_values: list[float] = []
-    threat_values: list[float] = []
-
     profiles_raw: list[dict[str, Any]] = []
+
     for item_id, item in items.items():
         iid = int(item_id)
         item_routes = routes_by_item.get(iid, [])
-        farm_lambdas: list[float] = []
+        farm_personal: list[float] = []
+        farm_population: list[float] = []
         all_hours: list[tuple[float, dict[str, Any]]] = []
         shop_prices: list[int] = []
         threats: list[float] = []
         frictions: list[float] = []
+        pools: list[float] = []
+        specialties: list[tuple[int, str]] = []
         kinds: set[str] = set()
         confs: list[float] = []
         best_farm: dict[str, Any] | None = None
@@ -1058,61 +1236,107 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             confs.append(float(r.get("confidence") or 0.0))
             if r.get("combat_threat") is not None:
                 threats.append(float(r["combat_threat"]))
-            if r.get("access_friction") is not None and r.get("access_reachable"):
-                frictions.append(float(r["access_friction"]))
+            fr = r.get("access_friction_effective")
+            if fr is None:
+                fr = r.get("access_friction")
+            if fr is not None and r.get("access_reachable"):
+                frictions.append(float(fr))
+            if r.get("farmer_pool_share") is not None:
+                pools.append(float(r["farmer_pool_share"]))
+            if r.get("specialty_tier"):
+                specialties.append(
+                    (
+                        SPECIALTY_INDEX.get(r["specialty_tier"], 1),
+                        r["specialty_tier"],
+                    )
+                )
             if r["route_kind"] in {"mob_drop", "map_drop"} and r.get("items_per_hour"):
                 iph = float(r["items_per_hour"])
-                farm_lambdas.append(iph)
+                farm_personal.append(iph)
+                if r.get("items_per_hour_population") is not None:
+                    farm_population.append(float(r["items_per_hour_population"]))
                 if best_farm_iph is None or iph > best_farm_iph:
                     best_farm_iph = iph
                     best_farm = r
-            if r.get("hours_per_item") is not None:
+            # Effort hours: exclude pure shop from "farm effort" ranking but include in resolve
+            if r.get("hours_per_item") is not None and r["route_kind"] != "npc_shop":
                 all_hours.append((float(r["hours_per_item"]), r))
             if r["route_kind"] == "npc_shop" and r.get("shop_price") is not None:
                 shop_prices.append(int(r["shop_price"]))
 
-        # Also include resolved recursive hours if better
         resolved = _resolve_hours(iid)
-        if resolved is not None:
-            # synthetic if not already present
-            if not any(abs(h - resolved) < 1e-9 for h, _ in all_hours):
-                all_hours.append((resolved, {"route_id": None, "route_kind": "resolved_best"}))
-
-        supply_open = sum(farm_lambdas) if farm_lambdas else 0.0
-        n_eff = _effective_sources(farm_lambdas)
-        best_h = min((h for h, _ in all_hours), default=None)
+        # Prefer non-shop resolved hours when listing effort
+        h_farm_only = _best_direct_farm_hours(iid)
+        best_h = None
         best_h_route = None
-        if best_h is not None:
-            for h, r in all_hours:
-                if h == best_h:
-                    best_h_route = r
-                    break
+        for h, r in all_hours:
+            if best_h is None or h < best_h:
+                best_h = h
+                best_h_route = r
+        if resolved is not None and (best_h is None or resolved < best_h):
+            # If resolved is only via shop, don't treat as farm effort
+            shop_eq = _best_shop_eq_hours(iid)
+            if shop_eq is None or abs(resolved - shop_eq) > 1e-12:
+                best_h = resolved
+                if best_h_route is None:
+                    best_h_route = {"route_id": None, "route_kind": "resolved_best"}
 
+        supply_open = sum(farm_population) if farm_population else sum(farm_personal)
+        n_eff = _effective_sources(farm_personal)
         min_shop = min(shop_prices) if shop_prices else None
+
         rarity = None
         if best_farm and best_farm.get("probability") is not None:
             p = float(best_farm["probability"])
             if p > 0:
                 rarity = round(max(0.0, -math.log10(p)), 6)
 
+        # Specialty for the item = specialty of the best personal farm route (who actually farms it).
+        # Hardest alternate sources remain visible on their routes.
+        if best_farm and best_farm.get("specialty_tier"):
+            spec_id = best_farm["specialty_tier"]
+            spec_idx = SPECIALTY_INDEX.get(spec_id, 1)
+            pool = best_farm.get("farmer_pool_share")
+            if pool is not None:
+                pool = float(pool)
+            else:
+                pool = _farmer_pool_share(spec_idx)
+        elif specialties:
+            spec_idx, spec_id = min(specialties, key=lambda x: x[0])
+            pool = _farmer_pool_share(spec_idx)
+        else:
+            spec_id = None
+            spec_idx = None
+            pool = None
+        scarcity = None if pool is None or pool <= 0 else min(20.0, 1.0 / pool)
+        hour_weight = (
+            float(SPECIALTY[spec_idx]["hour_weight"]) if spec_idx is not None else 1.0
+        )
+
         fi = fan_in.get(iid, {})
         tags = _utility_tags(item, fi.get("craft", 0), fi.get("barter", 0), fi.get("box", 0))
 
-        # Acquisition zeny: min(hours*Z_H, shop_price) among known
-        zeny_candidates: list[float] = []
-        if best_h is not None:
-            zeny_candidates.append(best_h * ZENY_PER_HOUR)
-        if min_shop is not None:
-            zeny_candidates.append(float(min_shop))
-        acq_zeny = min(zeny_candidates) if zeny_candidates else None
+        npc_buy = _as_int(item.get("buy_effective"), None)
+        npc_sell = _as_int(item.get("sell_effective"), None)
 
-        has_any_source = bool(item_routes) or resolved is not None
-        unreachable = 1 if (not has_any_source) else 0
-        # Unreachable farm but shop exists is still reachable
+        # Reliable published price: NPC shop list only. Farm multivariate formula later.
         if min_shop is not None:
-            unreachable = 0
+            price_status = "shop"
+            acq_zeny = min_shop
+        else:
+            price_status = "unpriced"
+            acq_zeny = None
+
+        effort_zeny_index = None
         if best_h is not None:
-            unreachable = 0
+            effort_zeny_index = int(round(best_h * ZENY_PER_HOUR_REF * hour_weight))
+
+        has_any = bool(item_routes)
+        unreachable = 0 if (has_any or min_shop is not None or best_h is not None) else 1
+        if not has_any and min_shop is None and best_h is None:
+            unreachable = 1
+        else:
+            unreachable = 0 if has_any or min_shop is not None else 1
 
         explanation = {
             "best_route_kind": (best_h_route or {}).get("route_kind") if best_h_route else None,
@@ -1122,7 +1346,8 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "best_farm_mob_id": (best_farm or {}).get("mob_id"),
             "route_kinds": sorted(kinds),
             "hub": HUB_MAP,
-            "zeny_per_hour": ZENY_PER_HOUR,
+            "quest_friction_gate": quest_friction_gate,
+            "price_policy": "shop_list_only_until_calibrated",
         }
 
         prof = {
@@ -1133,6 +1358,8 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "route_kinds": sorted(kinds),
             "has_shop": 1 if shop_prices else 0,
             "min_shop_price": min_shop,
+            "npc_buy_effective": npc_buy,
+            "npc_sell_effective": npc_sell,
             "supply_open_per_hour": round(supply_open, 8),
             "best_items_per_hour": None if best_farm_iph is None else round(best_farm_iph, 8),
             "best_hours_per_item": None if best_h is None else round(best_h, 8),
@@ -1141,37 +1368,32 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "rarity_neglog10": rarity,
             "access_friction_best": round(min(frictions), 4) if frictions else None,
             "combat_threat_best": round(min(threats), 6) if threats else None,
+            "specialty_tier": spec_id,
+            "farmer_pool_share": None if pool is None else round(pool, 6),
+            "scarcity_factor": None if scarcity is None else round(scarcity, 6),
+            "hour_weight": hour_weight if spec_id else None,
+            "effort_zeny_index": effort_zeny_index,
             "dependency_fan_in": int(sum(fi.values())),
             "utility_tags": tags,
-            "acquisition_value_zeny": None if acq_zeny is None else int(round(acq_zeny)),
+            "price_status": price_status,
+            "acquisition_value_zeny": acq_zeny,
             "unreachable": unreachable,
             "confidence": round(sum(confs) / len(confs), 3) if confs else 0.0,
             "explanation": explanation,
-
         }
         profiles_raw.append(prof)
         if supply_open > 0:
             supply_values.append(supply_open)
         if best_h is not None and best_h > 0:
             hour_values.append(best_h)
-        if prof["combat_threat_best"] is not None:
-            threat_values.append(float(prof["combat_threat_best"]))
 
     supply_sorted = sorted(supply_values)
     hour_sorted = sorted(hour_values)
-    # Difficulty percentile: higher hours → harder
     for prof in profiles_raw:
         sp = prof["supply_open_per_hour"]
-        # abundance: higher supply → higher percentile
-        if sp and sp > 0:
-            abund_p = _percentile_rank(supply_sorted, sp)
-        else:
-            abund_p = None
+        abund_p = _percentile_rank(supply_sorted, sp) if sp and sp > 0 else None
         h = prof["best_hours_per_item"]
-        if h is not None and h > 0:
-            diff_p = _percentile_rank(hour_sorted, h)
-        else:
-            diff_p = None
+        diff_p = _percentile_rank(hour_sorted, h) if h is not None and h > 0 else None
         prof["supply_percentile"] = None if abund_p is None else round(abund_p, 3)
         prof["abundance_tier"] = _tier(abund_p, ABUNDANCE_BANDS, "none")
         if not sp:
@@ -1179,21 +1401,9 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         prof["difficulty_percentile"] = None if diff_p is None else round(diff_p, 3)
         prof["difficulty_tier"] = _tier(diff_p, DIFFICULTY_BANDS, "unknown")
         if h is None:
-            prof["difficulty_tier"] = "unknown" if not prof["has_shop"] else "shop"
+            prof["difficulty_tier"] = "shop" if prof["has_shop"] else "unknown"
         acq_items.append(prof)
 
-    # Deduplicate routes by route_id (stable: first wins)
-    uniq_routes: list[dict[str, Any]] = []
-    seen_route_ids: set[str] = set()
-    for r in routes:
-        rid = r["route_id"]
-        if rid in seen_route_ids:
-            continue
-        seen_route_ids.add(rid)
-        uniq_routes.append(r)
-    routes = uniq_routes
-
-    # Write outputs
     def _write(name: str, rows: list[dict[str, Any]]) -> Path:
         path = reports / name
         with path.open("w", encoding="utf-8") as f:
@@ -1209,26 +1419,45 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
     for r in routes:
         kind_counts[r["route_kind"]] += 1
 
+    box_with_h = sum(
+        1
+        for r in routes
+        if r["route_kind"] == "box_reward" and r.get("hours_per_item") is not None
+    )
+    specialty_mobs: dict[str, int] = {s["id"]: 0 for s in SPECIALTY}
+    for m in acq_mobs:
+        sid = m.get("specialty_tier")
+        if sid in specialty_mobs:
+            specialty_mobs[sid] += 1
+
     return {
         "command": "analyze_acquisition_difficulty",
-
         "constants": {
             "hub_map": HUB_MAP,
-            "zeny_per_hour": ZENY_PER_HOUR,
+            "zeny_per_hour_ref": ZENY_PER_HOUR_REF,
             "reference_dps": REFERENCE_DPS,
-            "kill_gap_seconds": KILL_GAP_SECONDS,
-            "default_permanent_respawn_ms": DEFAULT_PERMANENT_RESPAWN_MS,
-            "access_weight": ACCESS_WEIGHT,
+            "specialty": SPECIALTY,
+            "hp_tier_percentiles": HP_TIER_PERCENTILES,
+            "hp_cuts": hp_cuts,
+            "quest_friction_gate": quest_friction_gate,
+            "max_open_friction": max_open_friction,
+            "price_policy": "shop_list_only_until_calibrated",
         },
         "counts": {
             "acq_mobs": len(acq_mobs),
             "acq_routes": len(routes),
             "acq_items": len(acq_items),
             "routes_by_kind": dict(sorted(kind_counts.items())),
-            "items_with_hours": sum(1 for p in acq_items if p["best_hours_per_item"] is not None),
-            "items_with_farm_supply": sum(1 for p in acq_items if p["supply_open_per_hour"] > 0),
-            "items_unreachable": sum(1 for p in acq_items if p["unreachable"]),
-            "items_shop_only_or_shop": sum(1 for p in acq_items if p["has_shop"]),
+            "items_with_hours": sum(
+                1 for p in acq_items if p["best_hours_per_item"] is not None
+            ),
+            "items_with_farm_supply": sum(
+                1 for p in acq_items if p["supply_open_per_hour"] > 0
+            ),
+            "items_priced_shop": sum(1 for p in acq_items if p["price_status"] == "shop"),
+            "items_unpriced": sum(1 for p in acq_items if p["price_status"] == "unpriced"),
+            "box_routes_with_hours": box_with_h,
+            "specialty_mobs": specialty_mobs,
         },
         "wrote": [str(p_mobs), str(p_routes), str(p_items)],
     }

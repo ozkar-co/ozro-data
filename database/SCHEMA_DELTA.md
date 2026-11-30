@@ -91,9 +91,9 @@ Compares brief §25.1 / [`schema/001_master.sql`](schema/001_master.sql) (Etapa 
 | `ozro_item_combo_members` | `item_combo_members.jsonl` | |
 | `ozro_item_dependencies` | `item_dependencies.jsonl` | §22.2 graph |
 | `ozro_acquisition_outputs` | `acquisition_outputs.jsonl` | Unified acquisition union; `algorithm` / `chance_status` on `box_reward` rows |
-| `ozro_acq_mobs` | `acq_mobs.jsonl` | Derived combat threat / kills-per-hour |
-| `ozro_acq_routes` | `acq_routes.jsonl` | Derived acquisition routes with hours / supply λ |
-| `ozro_acq_items` | `acq_items.jsonl` | Derived per-item acquisition profile |
+| `ozro_acq_mobs` | `acq_mobs.jsonl` | Combat threat, specialty tier, farmer pool, kills/hour by tier |
+| `ozro_acq_routes` | `acq_routes.jsonl` | Routes with hours, population λ, quest friction gate, scarcity |
+| `ozro_acq_items` | `acq_items.jsonl` | Profile: specialty, scarcity, effort index, `price_status` shop\|unpriced |
 | `ozro_random_options` | `random_options.jsonl` | |
 | `ozro_random_option_groups` | `random_option_groups.jsonl` | |
 | `ozro_random_option_group_slots` | `random_option_group_slots.jsonl` | |

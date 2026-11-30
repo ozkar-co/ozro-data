@@ -183,17 +183,19 @@ Not in SQL (by design): client lore/description text.
 
 Derived by `pipeline.py analyze acquisition` (also via `extract acquisition_difficulty`). **Closed formulas** — not runtime-configurable. Consumers must read these tables; do not recompute.
 
-| Constant | Value | Role |
-|---|---|---|
-| Hub | `prontera` | Accessibility origin for friction/hops |
-| `ZENY_PER_HOUR` | 100000 | Hours → `acquisition_value_zeny` |
-| `REFERENCE_DPS` | 25000 | Kill-time proxy → `kills_per_hour` |
-| Farm spawns | `spawn_type=permanent` + monster/boss/areamonster | Open supply only |
-| Access weights | field 1.0 · dungeon 0.85 · quest 0.40 · instance 0.15 · guild 0.10 | Applied to farm λ |
+| Constant | Role |
+|---|---|
+| Hub `prontera` | Accessibility origin |
+| Specialty tiers `novice/capable/advanced/specialist` | From HP percentiles of permanent-farm mobs + boss bump; shares ≈ normal (few novices/specialists) |
+| `farmer_pool_share` / `scarcity_factor` | Who can farm the mob; scarcity = 1/pool |
+| Quest friction | `2 × max(friction of open non-quest maps)` on quest maps |
+| Farm spawns | `permanent` only |
+| Boxes | `hours(opener) / p(reward)` (multi-pass) |
+| `price_status` | `shop` → `acquisition_value_zeny` = NPC list price; else `unpriced` (no invented farm price yet) |
+| `effort_zeny_index` | `hours × 100000 × hour_weight(specialty)` — calibration index, **not** market price |
+| `npc_sell_effective` / `npc_buy_effective` | Anchors for later multivariate pricing |
 
-**`ozro_acq_items` key fields:** `supply_open_per_hour`, `best_hours_per_item`, `abundance_tier`, `difficulty_tier`, `acquisition_value_zeny`, `utility_tags`, `confidence`, `explanation`.
-
-**`NULL` hours / supply:** unknown or not modeled — never treat as zero. `unreachable=1` means no usable route.
+**`NULL` hours / unpriced:** unknown or not reliable enough for economy systems — never treat as zero.
 
 **`box_reward` rows also carry** `algorithm` / `chance_status` (from `box_rewards`; NULL on other source types). Prefer this table for “all sources of item X”; use domain tables when you need full drop/shop/recipe detail.
 
