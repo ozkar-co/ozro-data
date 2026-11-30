@@ -169,9 +169,28 @@ Not in SQL (by design): client lore/description text.
 | `ozro_quests` / `_targets` / `_drops` | … | 5k / 1k / 69 | quest_db |
 | `ozro_quest_groups` / `_members` / `_edges` / `_npcs` | `group_id` / … | varies | High-precision clusters: `script_transition`, `same_title_contig`; NPC `same_id` / `same_file` |
 | `ozro_acquisition_outputs` | `(acquisition_output_id, list_index)` | 53684 | **Union** of sources for “where does item X come from?” |
+| `ozro_acq_mobs` | `mob_id` | ~2.6k | Derived combat threat + kills/hour proxy |
+| `ozro_acq_routes` | `route_id` | varies | Resolved acquisition routes with hours / λ |
+| `ozro_acq_items` | `item_id` | ~22k | Per-item acquisition profile (supply, difficulty, value) |
 
 **`acquisition_outputs.source_type` (observed):**  
 `box_reward` · `mob_drop` · `npc_shop` · `npc_reward` · `npc_barter` · `map_drop` · `crafting` · `socketing` · `enchanting` · `quest_drop`
+
+### 3.6.1 Acquisition difficulty
+
+Derived by `pipeline.py analyze acquisition` (also via `extract acquisition_difficulty`). **Closed formulas** — not runtime-configurable. Consumers must read these tables; do not recompute.
+
+| Constant | Value | Role |
+|---|---|---|
+| Hub | `prontera` | Accessibility origin for friction/hops |
+| `ZENY_PER_HOUR` | 100000 | Hours → `acquisition_value_zeny` |
+| `REFERENCE_DPS` | 25000 | Kill-time proxy → `kills_per_hour` |
+| Farm spawns | `spawn_type=permanent` + monster/boss/areamonster | Open supply only |
+| Access weights | field 1.0 · dungeon 0.85 · quest 0.40 · instance 0.15 · guild 0.10 | Applied to farm λ |
+
+**`ozro_acq_items` key fields:** `supply_open_per_hour`, `best_hours_per_item`, `abundance_tier`, `difficulty_tier`, `acquisition_value_zeny`, `utility_tags`, `confidence`, `explanation`.
+
+**`NULL` hours / supply:** unknown or not modeled — never treat as zero. `unreachable=1` means no usable route.
 
 **`box_reward` rows also carry** `algorithm` / `chance_status` (from `box_rewards`; NULL on other source types). Prefer this table for “all sources of item X”; use domain tables when you need full drop/shop/recipe detail.
 
@@ -251,6 +270,20 @@ SELECT friction, hop_count FROM ozro_map_distances
 WHERE from_map_id = 'prontera' AND to_map_id = 'geffen';
 ```
 
+**Acquisition profile**
+```sql
+SELECT aegis_name, abundance_tier, difficulty_tier,
+       supply_open_per_hour, best_hours_per_item, acquisition_value_zeny,
+       utility_tags, explanation
+FROM ozro_acq_items
+WHERE item_id = ?;
+
+SELECT route_kind, map_id, mob_id, probability, items_per_hour, hours_per_item, shop_price
+FROM ozro_acq_routes
+WHERE item_id = ?
+ORDER BY hours_per_item IS NULL, hours_per_item;
+```
+
 **Craft materials**
 ```sql
 SELECT r.result_aegis_name, r.success_status, r.success_chance,
@@ -269,7 +302,8 @@ WHERE r.produce_id = ?;
 - Live shop mutation state (only flags).
 - Player-level penalty applied into each drop row.
 - Invented % for `variable` recipes or ABR/bionic HP.
-- Economic / market pricing (this dataset is world facts only).
+- Player-tier simulation / demand observation (uses a single fixed combat proxy).
+- Market **policy** prices (NPC buy bands, cash shop rules). `acquisition_value_zeny` is replacement cost from effort, not a final listing price.
 
 See `EXTRACT_COVERAGE.md` before assuming a YAML field is “missing from SQL”.
 

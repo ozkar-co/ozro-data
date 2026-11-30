@@ -1066,3 +1066,90 @@ CREATE TABLE IF NOT EXISTS ozro_dataset_metadata (
   PRIMARY KEY (dataset_version)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- ---------------------------------------------------------------------------
+-- Acquisition difficulty (derived analyzer — fixed formulas, not extract)
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS ozro_acq_mobs (
+  aegis_name VARCHAR(128) NULL,
+  combat_threat DOUBLE NULL,
+  hp_effective DOUBLE NULL,
+  hp_status VARCHAR(255) NULL,
+  is_boss TINYINT(1) NULL,
+  kills_per_hour DOUBLE NULL,
+  level INT NULL,
+  mob_id INT NOT NULL,
+  skill_count INT NULL,
+  summon_count INT NULL,
+  PRIMARY KEY (mob_id),
+  INDEX idx_acq_mob_threat (combat_threat)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ozro_acq_routes (
+  access_channel VARCHAR(64) NULL,
+  access_friction DOUBLE NULL,
+  access_hops INT NULL,
+  access_reachable TINYINT(1) NULL,
+  access_weight DOUBLE NULL,
+  barter_item_id VARCHAR(128) NULL,
+  box_id VARCHAR(128) NULL,
+  combat_threat DOUBLE NULL,
+  confidence DOUBLE NULL,
+  flags JSON NULL,
+  hours_per_item DOUBLE NULL,
+  item_id INT NOT NULL,
+  items_per_hour DOUBLE NULL,
+  kills_per_hour_cap DOUBLE NULL,
+  map_id VARCHAR(64) NULL,
+  mob_id INT NULL,
+  npc_id VARCHAR(128) NULL,
+  probability DOUBLE NULL,
+  probability_status VARCHAR(64) NULL,
+  quantity_expected DOUBLE NULL,
+  recipe_id VARCHAR(128) NULL,
+  route_id VARCHAR(128) NOT NULL,
+  route_kind VARCHAR(64) NULL,
+  shop_price INT NULL,
+  source_ref VARCHAR(255) NULL,
+  spawn_encounters_per_hour DOUBLE NULL,
+  PRIMARY KEY (route_id),
+  INDEX idx_acq_route_item (item_id),
+  INDEX idx_acq_route_kind (route_kind),
+  INDEX idx_acq_route_mob (mob_id),
+  INDEX idx_acq_route_map (map_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ozro_acq_items (
+  abundance_tier VARCHAR(32) NULL,
+  access_friction_best DOUBLE NULL,
+  acquisition_value_zeny BIGINT NULL,
+  aegis_name VARCHAR(128) NULL,
+  best_farm_route_id VARCHAR(128) NULL,
+  best_hours_per_item DOUBLE NULL,
+  best_items_per_hour DOUBLE NULL,
+  best_route_id VARCHAR(128) NULL,
+  combat_threat_best DOUBLE NULL,
+  confidence DOUBLE NULL,
+  dependency_fan_in INT NULL,
+  difficulty_percentile DOUBLE NULL,
+  difficulty_tier VARCHAR(32) NULL,
+  effective_source_count DOUBLE NULL,
+  explanation JSON NULL,
+  has_shop TINYINT(1) NULL,
+  item_id INT NOT NULL,
+  min_shop_price INT NULL,
+  rarity_neglog10 DOUBLE NULL,
+  route_count INT NULL,
+  route_kinds JSON NULL,
+  supply_open_per_hour DOUBLE NULL,
+  supply_percentile DOUBLE NULL,
+  unreachable TINYINT(1) NULL,
+  utility_tags JSON NULL,
+  PRIMARY KEY (item_id),
+  INDEX idx_acq_item_abund (abundance_tier),
+  INDEX idx_acq_item_diff (difficulty_tier),
+  INDEX idx_acq_item_supply (supply_open_per_hour),
+  INDEX idx_acq_item_hours (best_hours_per_item),
+  INDEX idx_acq_item_value (acquisition_value_zeny)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+

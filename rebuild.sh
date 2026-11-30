@@ -63,6 +63,9 @@ run extract item_dependencies
 run extract npc_script_rewards
 run extract closure_sanity
 
+# Derived acquisition difficulty (fixed model → acq_*.jsonl)
+run analyze acquisition
+
 run schema --reset
 run sync
 

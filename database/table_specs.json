@@ -64,6 +64,9 @@
     "npc_enchant_items",
     "npc_item_transforms",
     "acquisition_outputs",
+    "acq_mobs",
+    "acq_routes",
+    "acq_items",
     "source_provenance",
     "dataset_metadata"
   ],
@@ -2257,6 +2260,158 @@
       "pk": [
         "link_id"
       ]
+    },
+    "acq_mobs": {
+      "jsonl": "acq_mobs.jsonl",
+      "columns": [
+        "aegis_name",
+        "combat_threat",
+        "hp_effective",
+        "hp_status",
+        "is_boss",
+        "kills_per_hour",
+        "level",
+        "mob_id",
+        "skill_count",
+        "summon_count"
+      ],
+      "column_types": {
+        "aegis_name": "VARCHAR(128)",
+        "combat_threat": "DOUBLE",
+        "hp_effective": "DOUBLE",
+        "hp_status": "VARCHAR(255)",
+        "is_boss": "TINYINT(1)",
+        "kills_per_hour": "DOUBLE",
+        "level": "INT",
+        "mob_id": "INT",
+        "skill_count": "INT",
+        "summon_count": "INT"
+      },
+      "pk": [
+        "mob_id"
+      ]
+    },
+    "acq_routes": {
+      "jsonl": "acq_routes.jsonl",
+      "columns": [
+        "access_channel",
+        "access_friction",
+        "access_hops",
+        "access_reachable",
+        "access_weight",
+        "barter_item_id",
+        "box_id",
+        "combat_threat",
+        "confidence",
+        "flags",
+        "hours_per_item",
+        "item_id",
+        "items_per_hour",
+        "kills_per_hour_cap",
+        "map_id",
+        "mob_id",
+        "npc_id",
+        "probability",
+        "probability_status",
+        "quantity_expected",
+        "recipe_id",
+        "route_id",
+        "route_kind",
+        "shop_price",
+        "source_ref",
+        "spawn_encounters_per_hour"
+      ],
+      "column_types": {
+        "access_channel": "VARCHAR(64)",
+        "access_friction": "DOUBLE",
+        "access_hops": "INT",
+        "access_reachable": "TINYINT(1)",
+        "access_weight": "DOUBLE",
+        "barter_item_id": "VARCHAR(128)",
+        "box_id": "VARCHAR(128)",
+        "combat_threat": "DOUBLE",
+        "confidence": "DOUBLE",
+        "flags": "JSON",
+        "hours_per_item": "DOUBLE",
+        "item_id": "INT",
+        "items_per_hour": "DOUBLE",
+        "kills_per_hour_cap": "DOUBLE",
+        "map_id": "VARCHAR(64)",
+        "mob_id": "INT",
+        "npc_id": "VARCHAR(128)",
+        "probability": "DOUBLE",
+        "probability_status": "VARCHAR(64)",
+        "quantity_expected": "DOUBLE",
+        "recipe_id": "VARCHAR(128)",
+        "route_id": "VARCHAR(128)",
+        "route_kind": "VARCHAR(64)",
+        "shop_price": "INT",
+        "source_ref": "VARCHAR(255)",
+        "spawn_encounters_per_hour": "DOUBLE"
+      },
+      "pk": [
+        "route_id"
+      ]
+    },
+    "acq_items": {
+      "jsonl": "acq_items.jsonl",
+      "columns": [
+        "abundance_tier",
+        "access_friction_best",
+        "acquisition_value_zeny",
+        "aegis_name",
+        "best_farm_route_id",
+        "best_hours_per_item",
+        "best_items_per_hour",
+        "best_route_id",
+        "combat_threat_best",
+        "confidence",
+        "dependency_fan_in",
+        "difficulty_percentile",
+        "difficulty_tier",
+        "effective_source_count",
+        "explanation",
+        "has_shop",
+        "item_id",
+        "min_shop_price",
+        "rarity_neglog10",
+        "route_count",
+        "route_kinds",
+        "supply_open_per_hour",
+        "supply_percentile",
+        "unreachable",
+        "utility_tags"
+      ],
+      "column_types": {
+        "abundance_tier": "VARCHAR(32)",
+        "access_friction_best": "DOUBLE",
+        "acquisition_value_zeny": "BIGINT",
+        "aegis_name": "VARCHAR(128)",
+        "best_farm_route_id": "VARCHAR(128)",
+        "best_hours_per_item": "DOUBLE",
+        "best_items_per_hour": "DOUBLE",
+        "best_route_id": "VARCHAR(128)",
+        "combat_threat_best": "DOUBLE",
+        "confidence": "DOUBLE",
+        "dependency_fan_in": "INT",
+        "difficulty_percentile": "DOUBLE",
+        "difficulty_tier": "VARCHAR(32)",
+        "effective_source_count": "DOUBLE",
+        "explanation": "JSON",
+        "has_shop": "TINYINT(1)",
+        "item_id": "INT",
+        "min_shop_price": "INT",
+        "rarity_neglog10": "DOUBLE",
+        "route_count": "INT",
+        "route_kinds": "JSON",
+        "supply_open_per_hour": "DOUBLE",
+        "supply_percentile": "DOUBLE",
+        "unreachable": "TINYINT(1)",
+        "utility_tags": "JSON"
+      },
+      "pk": [
+        "item_id"
+      ]
     }
   },
   "jsonl_to_table": {
@@ -2320,6 +2475,9 @@
     "quest_groups": "quest_groups",
     "quest_group_members": "quest_group_members",
     "quest_group_edges": "quest_group_edges",
-    "quest_group_npcs": "quest_group_npcs"
+    "quest_group_npcs": "quest_group_npcs",
+    "acq_mobs": "acq_mobs",
+    "acq_routes": "acq_routes",
+    "acq_items": "acq_items"
   }
 }

@@ -41,6 +41,7 @@ python pipeline.py extract acquisition      # union drops/shops/barters/boxes/re
 python pipeline.py extract item_dependencies  # §22.2 consume/produce/socket/combo/box edges
 python pipeline.py extract npc_script_rewards # literal getitem/getitembound → NPC
 python pipeline.py extract closure_sanity   # Etapa 3 closure checks + smoke map list
+python pipeline.py analyze acquisition      # derived → acq_mobs/routes/items.jsonl
 python pipeline.py schema --reset           # Etapa 5: DROP+CREATE ozro_* (MySQL in config/database.yml)
 python pipeline.py sync                     # Etapa 5: full-replace JSONL → ozro_*
 ```

@@ -89,6 +89,9 @@ Compares brief §25.1 / [`schema/001_master.sql`](schema/001_master.sql) (Etapa 
 | `ozro_item_combo_members` | `item_combo_members.jsonl` | |
 | `ozro_item_dependencies` | `item_dependencies.jsonl` | §22.2 graph |
 | `ozro_acquisition_outputs` | `acquisition_outputs.jsonl` | Unified acquisition union; `algorithm` / `chance_status` on `box_reward` rows |
+| `ozro_acq_mobs` | `acq_mobs.jsonl` | Derived combat threat / kills-per-hour |
+| `ozro_acq_routes` | `acq_routes.jsonl` | Derived acquisition routes with hours / supply λ |
+| `ozro_acq_items` | `acq_items.jsonl` | Derived per-item acquisition profile |
 | `ozro_random_options` | `random_options.jsonl` | |
 | `ozro_random_option_groups` | `random_option_groups.jsonl` | |
 | `ozro_random_option_group_slots` | `random_option_group_slots.jsonl` | |
@@ -110,6 +113,7 @@ Compares brief §25.1 / [`schema/001_master.sql`](schema/001_master.sql) (Etapa 
 |---|---|
 | map_distances / map_routes | ~171k each |
 | acquisition_outputs | ~54k |
+| acq_routes / acq_items | from `analyze acquisition` |
 | item_restrictions | ~40k |
 | item_dependencies | ~37k |
 | box_rewards | ~33k |

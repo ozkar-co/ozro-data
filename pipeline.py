@@ -205,8 +205,25 @@ def cmd_extract(args: argparse.Namespace) -> int:
         from extractors import extract_level_penalty
 
         summary = extract_level_penalty(ROOT)
+    elif domain == "acquisition_difficulty":
+        from analyzers import analyze_acquisition_difficulty
+
+        summary = analyze_acquisition_difficulty(ROOT)
     else:
         print(f"unknown domain: {domain}", file=sys.stderr)
+        return 2
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+def cmd_analyze(args: argparse.Namespace) -> int:
+    """Derived analyzers over extracted reports (not source parsers)."""
+    if args.domain == "acquisition":
+        from analyzers import analyze_acquisition_difficulty
+
+        summary = analyze_acquisition_difficulty(ROOT)
+    else:
+        print(f"unknown analyze domain: {args.domain}", file=sys.stderr)
         return 2
     print(json.dumps(summary, indent=2))
     return 0
@@ -253,10 +270,21 @@ def main() -> int:
             "npc_script_rewards",
             "closure_sanity",
             "level_penalty",
+            "acquisition_difficulty",
         ],
         help="entity domain to extract",
     )
     p_ext.set_defaults(func=cmd_extract)
+    p_an = sub.add_parser(
+        "analyze",
+        help="Derived analyzers over reports (acquisition difficulty, …)",
+    )
+    p_an.add_argument(
+        "domain",
+        choices=["acquisition"],
+        help="analyzer domain",
+    )
+    p_an.set_defaults(func=cmd_analyze)
     p_schema = sub.add_parser(
         "schema", help="Etapa 5: apply ozro_* schema (use --reset to DROP first)"
     )
