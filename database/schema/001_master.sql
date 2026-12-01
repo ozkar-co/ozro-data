@@ -1123,6 +1123,7 @@ CREATE TABLE IF NOT EXISTS ozro_acq_mobs (
   aegis_name VARCHAR(128) NULL,
   combat_threat DOUBLE NULL,
   farmer_pool_share DOUBLE NULL,
+  has_permanent_spawn TINYINT(1) NULL,
   hp_effective DOUBLE NULL,
   hp_status VARCHAR(255) NULL,
   is_boss TINYINT(1) NULL,
@@ -1130,6 +1131,7 @@ CREATE TABLE IF NOT EXISTS ozro_acq_mobs (
   kills_per_hour_by_tier JSON NULL,
   level INT NULL,
   mob_id INT NOT NULL,
+  oneshot_dmg_proxy BIGINT NULL,
   skill_count INT NULL,
   specialty_index INT NULL,
   specialty_tier VARCHAR(32) NULL,
@@ -1137,6 +1139,39 @@ CREATE TABLE IF NOT EXISTS ozro_acq_mobs (
   PRIMARY KEY (mob_id),
   INDEX idx_acq_mob_threat (combat_threat),
   INDEX idx_acq_mob_specialty (specialty_tier)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ozro_acq_maps (
+  access_channel VARCHAR(64) NULL,
+  access_friction DOUBLE NULL,
+  access_friction_effective DOUBLE NULL,
+  access_hops INT NULL,
+  access_reachable TINYINT(1) NULL,
+  access_weight DOUBLE NULL,
+  clear_kills_per_hour DOUBLE NULL,
+  combat_threat_max DOUBLE NULL,
+  farm_difficulty_percentile DOUBLE NULL,
+  farm_difficulty_tier VARCHAR(32) NULL,
+  farm_pack_mob_count INT NULL,
+  farmer_pool_share DOUBLE NULL,
+  height INT NULL,
+  hour_weight DOUBLE NULL,
+  kills_per_hour_cap DOUBLE NULL,
+  map_area INT NULL,
+  map_id VARCHAR(64) NOT NULL,
+  mob_count INT NULL,
+  oneshot_dmg_proxy BIGINT NULL,
+  quest_gated TINYINT(1) NULL,
+  scarcity_factor DOUBLE NULL,
+  spawn_density DOUBLE NULL,
+  spawn_encounters_per_hour DOUBLE NULL,
+  specialty_index INT NULL,
+  specialty_tier VARCHAR(32) NULL,
+  width INT NULL,
+  PRIMARY KEY (map_id),
+  INDEX idx_acq_map_specialty (specialty_tier),
+  INDEX idx_acq_map_oneshot (oneshot_dmg_proxy),
+  INDEX idx_acq_map_difficulty (farm_difficulty_tier)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS ozro_acq_routes (

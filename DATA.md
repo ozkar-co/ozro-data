@@ -172,7 +172,8 @@ Not in SQL (by design): client lore/description text.
 | `ozro_quests` / `_targets` / `_drops` | … | 5k / 1k / 69 | quest_db |
 | `ozro_quest_groups` / `_members` / `_edges` / `_npcs` | `group_id` / … | varies | High-precision clusters: `script_transition`, `same_title_contig`; NPC `same_id` / `same_file` |
 | `ozro_acquisition_outputs` | `(acquisition_output_id, list_index)` | 53684 | **Union** of sources for “where does item X come from?” |
-| `ozro_acq_mobs` | `mob_id` | ~2.6k | Derived combat threat + kills/hour proxy |
+| `ozro_acq_mobs` | `mob_id` | ~2.6k | Derived combat threat, oneshot proxy, specialty, kills/hour |
+| `ozro_acq_maps` | `map_id` | ~400 | Per-map farm difficulty (oneshot, specialty, density, clear k/h; no zeny) |
 | `ozro_acq_routes` | `route_id` | varies | Resolved acquisition routes with hours / λ |
 | `ozro_acq_items` | `item_id` | ~22k | Per-item acquisition profile (supply, difficulty, value) |
 
@@ -188,8 +189,10 @@ Derived by `pipeline.py analyze acquisition` (also via `extract acquisition_diff
 | Hub `prontera` | Accessibility origin |
 | Specialty tiers `novice/capable/advanced/specialist` | From HP percentiles of permanent-farm mobs + boss bump; shares ≈ normal (few novices/specialists) |
 | `farmer_pool_share` / `scarcity_factor` | Who can farm the mob; scarcity = 1/pool |
-| Quest friction | `2 × max(friction of open non-quest maps)` on quest maps |
+| Quest friction | Dijkstra from hub (script/quest edges already ≥ gated floor in `map_distances`); `quest_gated` flag; no 2× continent inflate |
 | Farm spawns | `permanent` only |
+| `oneshot_dmg_proxy` | Mob: ≈ `hp_effective`. Map: max HP of **farm pack** (permanent mobs with `amount ≥ 5`; fallback = all) so champions/elites don’t dominate |
+| `acq_maps` | Specialty to clear pack, spawn density, `clear_kills_per_hour`; **no** zeny/kill or zeny/hour (compute downstream) |
 | Boxes | `hours(opener) / p(reward)` (multi-pass) |
 | `price_status` | `shop` → `acquisition_value_zeny` = NPC list price; else `unpriced` (no invented farm price yet) |
 | `effort_zeny_index` | `hours × 100000 × hour_weight(specialty)` — calibration index, **not** market price |

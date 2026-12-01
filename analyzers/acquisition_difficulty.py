@@ -1,6 +1,6 @@
 """Item Acquisition Analyzer — fixed derived layer over Master World reports.
 
-Reads reports/*.jsonl. Writes acq_mobs / acq_routes / acq_items JSONL.
+Reads reports/*.jsonl. Writes acq_mobs / acq_maps / acq_routes / acq_items JSONL.
 
 Closed formulas (no runtime config). Consumers read ozro_acq_* after sync.
 
@@ -8,6 +8,8 @@ Pricing policy:
   - acquisition_value_zeny is emitted only for reliable NPC shop list prices.
   - Farm effort is stored as hours + specialty + scarcity; multivariate zeny
     formula is deferred until calibrated (forum z/h, NPC sell anchors).
+  - zeny_per_kill / zeny_per_hour are NOT emitted (compute downstream from
+    npc_sell + kills/encounters when needed).
 """
 
 from __future__ import annotations
@@ -60,6 +62,9 @@ ACCESS_WEIGHT = {
 
 FARM_SPAWN_TYPES = frozenset({"permanent"})
 FARM_SPAWN_KINDS = frozenset({"monster", "boss_monster", "areamonster"})
+# Map oneshot / specialty use the "farm pack" (dense trash), not rare elites.
+# Champions / mini-bosses on dungeon maps typically spawn with amount 1–3.
+FARM_PACK_MIN_AMOUNT = 5
 
 ABUNDANCE_BANDS = (
     (10.0, "rare"),
@@ -339,18 +344,6 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
     friction_from_hub[HUB_MAP] = 0.0
     hops_from_hub[HUB_MAP] = 0
 
-    # Quest gate baseline = 2 × max friction among openly accessible non-quest maps
-    open_frictions: list[float] = []
-    for mid, fr in friction_from_hub.items():
-        m = maps.get(mid) or {}
-        if m.get("is_accessible") is False:
-            continue
-        if m.get("is_quest_map") or m.get("is_instance"):
-            continue
-        open_frictions.append(fr)
-    max_open_friction = max(open_frictions) if open_frictions else 1.0
-    quest_friction_gate = 2.0 * max_open_friction
-
     skill_counts: dict[int, int] = defaultdict(int)
     for row in _iter_jsonl(reports / "mob_skills.jsonl"):
         mid = _as_int(row.get("mob_id"), None)
@@ -396,6 +389,7 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         if cur is None:
             spawn_capacity[key] = {
                 "encounters_per_hour": encounters,
+                "amount_total": amount,
                 "channel": channel,
                 "access_weight": ACCESS_WEIGHT.get(channel, 0.5),
                 "respawn_assumed": respawn_assumed,
@@ -403,6 +397,7 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             }
         else:
             cur["encounters_per_hour"] += encounters
+            cur["amount_total"] = int(cur.get("amount_total") or 0) + amount
             cur["respawn_assumed"] = max(cur["respawn_assumed"], respawn_assumed)
             if bossish:
                 cur["boss_spawn"] = 1
@@ -461,12 +456,16 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         }
         # Reference kills = minimum capable tier
         kph_ref = kph_by_tier.get(spec_id)
+        # Forum "oneshot damage" ≈ HP to clear in one hit; expose explicitly for farm guides.
+        oneshot = None if hp is None else int(round(hp))
         row = {
             "mob_id": mid,
             "aegis_name": mob.get("aegis_name"),
             "level": mob.get("level"),
             "hp_effective": hp,
             "hp_status": mob.get("hp_status"),
+            "oneshot_dmg_proxy": oneshot,
+            "has_permanent_spawn": 1 if mid in mob_has_permanent else 0,
             "is_boss": 1
             if (mob.get("is_mvp") or str(mob.get("mob_class") or "") == "Boss")
             else 0,
@@ -577,11 +576,9 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             or ac.get("reason") == "quest_or_special_access"
             or ac.get("requires_special_access")
         ) else 0
-        if quest_gated and reachable:
-            # Quest/special access baseline: double the hardest open-world friction
-            eff = quest_friction_gate if raw is None else max(raw, quest_friction_gate)
-        else:
-            eff = raw
+        # Quest/special maps: Dijkstra already prices script_warp / gated edges
+        # (≥ GATED_FRICTION_FLOOR in map_distances). Do not inflate to 2× continent max.
+        eff = raw
         return {
             "map_id": mid,
             "access_reachable": reachable,
@@ -592,6 +589,100 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "access_weight": ACCESS_WEIGHT.get(channel, 0.5) if reachable else 0.0,
             "quest_gated": quest_gated,
         }
+
+    # --- acq_maps (farm difficulty / utility per map; no zeny aggregates) ---
+    # Per map: all permanent mobs for counts/density; "farm pack" (amount ≥ N)
+    # drives oneshot / specialty so champions & amount-1 elites do not dominate.
+    map_spawn_mobs: dict[str, dict[int, dict[str, Any]]] = defaultdict(dict)
+    map_mob_amount: dict[str, dict[int, int]] = defaultdict(dict)
+    map_encounters: dict[str, float] = defaultdict(float)
+    for (mid, map_id), cap in spawn_capacity.items():
+        map_encounters[map_id] += float(cap["encounters_per_hour"])
+        map_mob_amount[map_id][mid] = int(cap.get("amount_total") or 0)
+        mm = mob_metrics.get(mid)
+        if mm is not None:
+            map_spawn_mobs[map_id][mid] = mm
+
+    acq_maps: list[dict[str, Any]] = []
+    oneshot_for_pct: list[float] = []
+    map_rows_pending: list[dict[str, Any]] = []
+    for map_id, mobs_on in map_spawn_mobs.items():
+        if not mobs_on:
+            continue
+        access = _access_fields(map_id)
+        mrow = maps.get(map_id) or {}
+        width = _as_int(mrow.get("width"), None)
+        height = _as_int(mrow.get("height"), None)
+        area = None
+        if width is not None and height is not None and width > 0 and height > 0:
+            area = int(width * height)
+        encounters = float(map_encounters.get(map_id) or 0.0)
+        density = (encounters / area) if area else None
+
+        amounts = map_mob_amount.get(map_id) or {}
+        pack_ids = [
+            mid
+            for mid in mobs_on
+            if int(amounts.get(mid) or 0) >= FARM_PACK_MIN_AMOUNT
+        ]
+        if not pack_ids:
+            pack_ids = list(mobs_on.keys())
+        pack = [mobs_on[mid] for mid in pack_ids]
+
+        max_spec_idx = max(int(m["specialty_index"] or 0) for m in pack)
+        max_spec_idx = _clamp_specialty(max_spec_idx)
+        spec = SPECIALTY[max_spec_idx]
+        pool = _farmer_pool_share(max_spec_idx)
+        scarcity = min(20.0, 1.0 / pool) if pool > 0 else 20.0
+
+        pack_hps = [
+            float(m["hp_effective"]) for m in pack if m.get("hp_effective") is not None
+        ]
+        threats = [
+            float(m["combat_threat"])
+            for m in mobs_on.values()
+            if m.get("combat_threat") is not None
+        ]
+        oneshot = int(round(max(pack_hps))) if pack_hps else None
+        threat_max = max(threats) if threats else None
+        # Cap: TTK against hardest farm-pack mob at the specialty that clears the pack.
+        kph_cap = _kills_per_hour(float(oneshot), float(spec["dps_mult"])) if oneshot else None
+        clear_kph = None
+        if kph_cap is not None:
+            clear_kph = min(encounters, kph_cap) if encounters > 0 else kph_cap
+
+        row = {
+            "map_id": map_id,
+            "width": width,
+            "height": height,
+            "map_area": area,
+            "mob_count": len(mobs_on),
+            "farm_pack_mob_count": len(pack_ids),
+            "spawn_encounters_per_hour": round(encounters, 6),
+            "spawn_density": None if density is None else round(density, 10),
+            "oneshot_dmg_proxy": oneshot,
+            "combat_threat_max": None if threat_max is None else round(threat_max, 6),
+            "specialty_tier": spec["id"],
+            "specialty_index": max_spec_idx,
+            "farmer_pool_share": round(pool, 6),
+            "scarcity_factor": round(scarcity, 6),
+            "kills_per_hour_cap": None if kph_cap is None else round(kph_cap, 6),
+            "clear_kills_per_hour": None if clear_kph is None else round(clear_kph, 6),
+            "hour_weight": float(spec["hour_weight"]),
+            **access,
+        }
+        map_rows_pending.append(row)
+        if oneshot is not None:
+            oneshot_for_pct.append(float(oneshot))
+
+    oneshot_for_pct.sort()
+    for row in map_rows_pending:
+        op = row.get("oneshot_dmg_proxy")
+        pct = _percentile_rank(oneshot_for_pct, float(op)) if op is not None else None
+        row["farm_difficulty_percentile"] = None if pct is None else round(pct, 3)
+        row["farm_difficulty_tier"] = _tier(pct, DIFFICULTY_BANDS, "unknown")
+        acq_maps.append(row)
+    acq_maps.sort(key=lambda r: r["map_id"])
 
     # --- Farm drop routes ---
     for drop in _iter_jsonl(reports / "drops.jsonl"):
@@ -1356,7 +1447,7 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "best_farm_mob_id": (best_farm or {}).get("mob_id"),
             "route_kinds": sorted(kinds),
             "hub": HUB_MAP,
-            "quest_friction_gate": quest_friction_gate,
+            "quest_friction_model": "dijkstra_gated_floor",
             "price_policy": "shop_list_only_until_calibrated",
         }
 
@@ -1422,6 +1513,7 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         return path
 
     p_mobs = _write("acq_mobs.jsonl", acq_mobs)
+    p_maps = _write("acq_maps.jsonl", acq_maps)
     p_routes = _write("acq_routes.jsonl", routes)
     p_items = _write("acq_items.jsonl", acq_items)
 
@@ -1439,6 +1531,11 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         sid = m.get("specialty_tier")
         if sid in specialty_mobs:
             specialty_mobs[sid] += 1
+    specialty_maps: dict[str, int] = {s["id"]: 0 for s in SPECIALTY}
+    for m in acq_maps:
+        sid = m.get("specialty_tier")
+        if sid in specialty_maps:
+            specialty_maps[sid] += 1
 
     return {
         "command": "analyze_acquisition_difficulty",
@@ -1449,12 +1546,14 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "specialty": SPECIALTY,
             "hp_tier_percentiles": HP_TIER_PERCENTILES,
             "hp_cuts": hp_cuts,
-            "quest_friction_gate": quest_friction_gate,
-            "max_open_friction": max_open_friction,
+            "quest_friction_model": "dijkstra_gated_floor",
+            "farm_pack_min_amount": FARM_PACK_MIN_AMOUNT,
             "price_policy": "shop_list_only_until_calibrated",
+            "zeny_farm_aggregates": "omitted_compute_downstream",
         },
         "counts": {
             "acq_mobs": len(acq_mobs),
+            "acq_maps": len(acq_maps),
             "acq_routes": len(routes),
             "acq_items": len(acq_items),
             "routes_by_kind": dict(sorted(kind_counts.items())),
@@ -1468,6 +1567,7 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "items_unpriced": sum(1 for p in acq_items if p["price_status"] == "unpriced"),
             "box_routes_with_hours": box_with_h,
             "specialty_mobs": specialty_mobs,
+            "specialty_maps": specialty_maps,
         },
-        "wrote": [str(p_mobs), str(p_routes), str(p_items)],
+        "wrote": [str(p_mobs), str(p_maps), str(p_routes), str(p_items)],
     }
