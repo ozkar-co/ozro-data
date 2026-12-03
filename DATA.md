@@ -194,11 +194,15 @@ Derived by `pipeline.py analyze acquisition` (also via `extract acquisition_diff
 | `oneshot_dmg_proxy` | Mob: ≈ `hp_effective`. Map: max HP of **farm pack** (permanent mobs with `amount ≥ 5`; fallback = all) so champions/elites don’t dominate |
 | `acq_maps` | Specialty to clear pack, spawn density, `clear_kills_per_hour`; **no** zeny/kill or zeny/hour (compute downstream) |
 | Boxes | `hours(opener) / p(reward)` (multi-pass) |
-| `price_status` | `shop` → `acquisition_value_zeny` = NPC list price; else `unpriced` (no invented farm price yet) |
-| `effort_zeny_index` | `hours × 100000 × hour_weight(specialty)` — calibration index, **not** market price |
-| `npc_sell_effective` / `npc_buy_effective` | Anchors for later multivariate pricing |
+| `price_status` | `shop` → `acquisition_value_zeny` = NPC list price; else `unpriced` |
+| `replacement_zeny` (R) | `hours × 100000 × hour_weight(specialty)` — costo de reposición. Alias histórico: `effort_zeny_index` |
+| `scarcity_factor` (S) | `min(20, 1 / farmer_pool_share)` — escasez estructural (quién puede farmear) |
+| Market estimate | **On the fly:** `P = R × S^α` with `α = PRICE_SCARCITY_ALPHA = 1.0`. No utility term; no external market. Consumers (ozro-site) recompute; not stored as authority |
+| `npc_sell_effective` / `npc_buy_effective` | NPC trash/shop anchors (pawn floor context) |
 
 **`NULL` hours / unpriced:** unknown or not reliable enough for economy systems — never treat as zero.
+
+**Pawn (future):** estimate \(P\) is a soft reference for cards/gear that NPC-sell for ~10z; keep payouts ≤ \(P\) so it is not a money printer. Player can refuse.
 
 **`box_reward` rows also carry** `algorithm` / `chance_status` (from `box_rewards`; NULL on other source types). Prefer this table for “all sources of item X”; use domain tables when you need full drop/shop/recipe detail.
 

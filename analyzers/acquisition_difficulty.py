@@ -4,12 +4,12 @@ Reads reports/*.jsonl. Writes acq_mobs / acq_maps / acq_routes / acq_items JSONL
 
 Closed formulas (no runtime config). Consumers read ozro_acq_* after sync.
 
-Pricing policy:
-  - acquisition_value_zeny is emitted only for reliable NPC shop list prices.
-  - Farm effort is stored as hours + specialty + scarcity; multivariate zeny
-    formula is deferred until calibrated (forum z/h, NPC sell anchors).
-  - zeny_per_kill / zeny_per_hour are NOT emitted (compute downstream from
-    npc_sell + kills/encounters when needed).
+Pricing policy (no invented utility, no external market dependency):
+  - replacement_zeny (R) = hours × ZENY_PER_HOUR_REF × hour_weight(specialty)
+  - scarcity_factor (S) = min(20, 1 / farmer_pool_share)
+  - market estimate (on the fly): P = R × S^PRICE_SCARCITY_ALPHA
+  - acquisition_value_zeny only for reliable NPC shop list prices
+  - zeny_per_kill / zeny_per_hour NOT emitted (compute downstream)
 """
 
 from __future__ import annotations
@@ -28,8 +28,11 @@ from discovery.scan import _load_extractor_config
 # ---------------------------------------------------------------------------
 
 HUB_MAP = "prontera"
-# Reference only for effort_zeny_index (not published as market price).
+# Wage unit for replacement cost R (not a player-market observation).
 ZENY_PER_HOUR_REF = 100_000
+# P = R × S^α — rarity via structural scarcity only (no utility term).
+# α = 1.0: estimate scales linearly with 1/farmer_pool. Documented for ozro-site.
+PRICE_SCARCITY_ALPHA = 1.0
 REFERENCE_DPS = 25_000.0
 KILL_GAP_SECONDS = 1.5
 DEFAULT_PERMANENT_RESPAWN_MS = 60_000
@@ -252,6 +255,32 @@ def _clamp_specialty(idx: int) -> int:
 
 def _farmer_pool_share(required_idx: int) -> float:
     return sum(s["share"] for i, s in enumerate(SPECIALTY) if i >= required_idx)
+
+
+def _scarcity_factor(pool: float | None) -> float | None:
+    if pool is None or pool <= 0:
+        return None
+    return min(20.0, 1.0 / pool)
+
+
+def _replacement_zeny(hours: float | None, hour_weight: float) -> int | None:
+    if hours is None or hours < 0:
+        return None
+    return int(round(float(hours) * float(ZENY_PER_HOUR_REF) * float(hour_weight)))
+
+
+def estimate_market_zeny(
+    replacement_zeny: int | float | None,
+    scarcity_factor: float | None,
+    *,
+    alpha: float = PRICE_SCARCITY_ALPHA,
+) -> int | None:
+    """On-the-fly market estimate P = R × S^α. Consumers may recompute; not authoritative."""
+    if replacement_zeny is None or scarcity_factor is None:
+        return None
+    if replacement_zeny < 0 or scarcity_factor <= 0:
+        return None
+    return int(round(float(replacement_zeny) * (float(scarcity_factor) ** float(alpha))))
 
 
 def _utility_tags(
@@ -1409,7 +1438,7 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             spec_id = None
             spec_idx = None
             pool = None
-        scarcity = None if pool is None or pool <= 0 else min(20.0, 1.0 / pool)
+        scarcity = _scarcity_factor(pool)
         hour_weight = (
             float(SPECIALTY[spec_idx]["hour_weight"]) if spec_idx is not None else 1.0
         )
@@ -1420,7 +1449,7 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         npc_buy = _as_int(item.get("buy_effective"), None)
         npc_sell = _as_int(item.get("sell_effective"), None)
 
-        # Reliable published price: NPC shop list only. Farm multivariate formula later.
+        # Shop list price only when sold by NPC shops. Farm estimate is R×S^α on the fly.
         if min_shop is not None:
             price_status = "shop"
             acq_zeny = min_shop
@@ -1428,9 +1457,9 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             price_status = "unpriced"
             acq_zeny = None
 
-        effort_zeny_index = None
-        if best_h is not None:
-            effort_zeny_index = int(round(best_h * ZENY_PER_HOUR_REF * hour_weight))
+        replacement_zeny = _replacement_zeny(best_h, hour_weight if spec_id else 1.0)
+        # Alias kept for older consumers; same value as replacement_zeny.
+        effort_zeny_index = replacement_zeny
 
         has_any = bool(item_routes)
         unreachable = 0 if (has_any or min_shop is not None or best_h is not None) else 1
@@ -1448,7 +1477,9 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "route_kinds": sorted(kinds),
             "hub": HUB_MAP,
             "quest_friction_model": "dijkstra_gated_floor",
-            "price_policy": "shop_list_only_until_calibrated",
+            "price_model": "P = replacement_zeny × scarcity_factor ^ alpha",
+            "price_scarcity_alpha": PRICE_SCARCITY_ALPHA,
+            "price_policy": "estimate_on_the_fly_no_utility",
         }
 
         prof = {
@@ -1473,6 +1504,7 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "farmer_pool_share": None if pool is None else round(pool, 6),
             "scarcity_factor": None if scarcity is None else round(scarcity, 6),
             "hour_weight": hour_weight if spec_id else None,
+            "replacement_zeny": replacement_zeny,
             "effort_zeny_index": effort_zeny_index,
             "dependency_fan_in": int(sum(fi.values())),
             "utility_tags": tags,
@@ -1516,6 +1548,20 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
     p_maps = _write("acq_maps.jsonl", acq_maps)
     p_routes = _write("acq_routes.jsonl", routes)
     p_items = _write("acq_items.jsonl", acq_items)
+    pricing_model = {
+        "price_model": "P = replacement_zeny * (scarcity_factor ** alpha)",
+        "price_scarcity_alpha": PRICE_SCARCITY_ALPHA,
+        "zeny_per_hour_ref": ZENY_PER_HOUR_REF,
+        "replacement_zeny": "hours * zeny_per_hour_ref * hour_weight(specialty)",
+        "scarcity_factor": "min(20, 1 / farmer_pool_share)",
+        "notes": [
+            "No utility term",
+            "Estimate on the fly; R and S stored on acq_items",
+            "effort_zeny_index aliases replacement_zeny",
+        ],
+    }
+    p_pricing = reports / "acq_pricing_model.json"
+    p_pricing.write_text(json.dumps(pricing_model, indent=2) + "\n", encoding="utf-8")
 
     kind_counts: dict[str, int] = defaultdict(int)
     for r in routes:
@@ -1542,13 +1588,15 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         "constants": {
             "hub_map": HUB_MAP,
             "zeny_per_hour_ref": ZENY_PER_HOUR_REF,
+            "price_scarcity_alpha": PRICE_SCARCITY_ALPHA,
+            "price_model": "P = replacement_zeny × scarcity_factor ^ alpha",
             "reference_dps": REFERENCE_DPS,
             "specialty": SPECIALTY,
             "hp_tier_percentiles": HP_TIER_PERCENTILES,
             "hp_cuts": hp_cuts,
             "quest_friction_model": "dijkstra_gated_floor",
             "farm_pack_min_amount": FARM_PACK_MIN_AMOUNT,
-            "price_policy": "shop_list_only_until_calibrated",
+            "price_policy": "estimate_on_the_fly_no_utility",
             "zeny_farm_aggregates": "omitted_compute_downstream",
         },
         "counts": {
@@ -1569,5 +1617,5 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "specialty_mobs": specialty_mobs,
             "specialty_maps": specialty_maps,
         },
-        "wrote": [str(p_mobs), str(p_maps), str(p_routes), str(p_items)],
+        "wrote": [str(p_mobs), str(p_maps), str(p_routes), str(p_items), str(p_pricing)],
     }

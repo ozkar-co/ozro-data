@@ -94,7 +94,7 @@ Compares brief §25.1 / [`schema/001_master.sql`](schema/001_master.sql) (Etapa 
 | `ozro_acq_mobs` | `acq_mobs.jsonl` | Combat threat, specialty, oneshot proxy, farmer pool, kills/hour by tier |
 | `ozro_acq_maps` | `acq_maps.jsonl` | Per-map farm difficulty: oneshot, specialty, spawn density, clear kills/h (no zeny) |
 | `ozro_acq_routes` | `acq_routes.jsonl` | Routes with hours, population λ, Dijkstra access friction, scarcity |
-| `ozro_acq_items` | `acq_items.jsonl` | Profile: specialty, scarcity, effort index, `price_status` shop\|unpriced |
+| `ozro_acq_items` | `acq_items.jsonl` | Profile: `replacement_zeny` (R), `scarcity_factor` (S), specialty; estimate \(P=R·S^α\) on the fly |
 | `ozro_random_options` | `random_options.jsonl` | |
 | `ozro_random_option_groups` | `random_option_groups.jsonl` | |
 | `ozro_random_option_group_slots` | `random_option_group_slots.jsonl` | |

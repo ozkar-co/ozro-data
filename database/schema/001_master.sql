@@ -1242,6 +1242,7 @@ CREATE TABLE IF NOT EXISTS ozro_acq_items (
   npc_sell_effective INT NULL,
   price_status VARCHAR(32) NULL,
   rarity_neglog10 DOUBLE NULL,
+  replacement_zeny BIGINT NULL,
   route_count INT NULL,
   route_kinds JSON NULL,
   scarcity_factor DOUBLE NULL,
