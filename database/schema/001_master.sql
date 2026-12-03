@@ -1241,8 +1241,11 @@ CREATE TABLE IF NOT EXISTS ozro_acq_items (
   npc_buy_effective INT NULL,
   npc_sell_effective INT NULL,
   price_status VARCHAR(32) NULL,
+  market_estimate_zeny BIGINT NULL,
   rarity_neglog10 DOUBLE NULL,
   replacement_zeny BIGINT NULL,
+  pricing_hours DOUBLE NULL,
+  pricing_route_kind VARCHAR(64) NULL,
   route_count INT NULL,
   route_kinds JSON NULL,
   scarcity_factor DOUBLE NULL,
@@ -1258,5 +1261,6 @@ CREATE TABLE IF NOT EXISTS ozro_acq_items (
   INDEX idx_acq_item_hours (best_hours_per_item),
   INDEX idx_acq_item_price_status (price_status),
   INDEX idx_acq_item_specialty (specialty_tier),
-  INDEX idx_acq_item_value (acquisition_value_zeny)
+  INDEX idx_acq_item_value (acquisition_value_zeny),
+  INDEX idx_acq_item_estimate (market_estimate_zeny)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

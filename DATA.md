@@ -195,14 +195,15 @@ Derived by `pipeline.py analyze acquisition` (also via `extract acquisition_diff
 | `acq_maps` | Specialty to clear pack, spawn density, `clear_kills_per_hour`; **no** zeny/kill or zeny/hour (compute downstream) |
 | Boxes | `hours(opener) / p(reward)` (multi-pass) |
 | `price_status` | `shop` → `acquisition_value_zeny` = NPC list price; else `unpriced` |
-| `replacement_zeny` (R) | `hours × 100000 × hour_weight(specialty)` — costo de reposición. Alias histórico: `effort_zeny_index` |
-| `scarcity_factor` (S) | `min(20, 1 / farmer_pool_share)` — escasez estructural (quién puede farmear) |
-| Market estimate | **On the fly:** `P = R × S^α` with `α = PRICE_SCARCITY_ALPHA = 1.0`. No utility term; no external market. Consumers (ozro-site) recompute; not stored as authority |
-| `npc_sell_effective` / `npc_buy_effective` | NPC trash/shop anchors (pawn floor context) |
+| `pricing_hours` (H) | Min hours among reliable `mob_drop`/`map_drop`/`box_reward` (box only if opener resolved, conf ≥ 0.6). NULL → **untasable** |
+| `replacement_zeny` (R) | `H × 100000` — reposición lineal (sin `hour_weight`). Alias: `effort_zeny_index` |
+| `scarcity_factor` (S) | `min(20, 1 / farmer_pool_share)` — escasez estructural |
+| Market / pawn estimate | `P = min(100M, 100k × log1p(H) × S^0.4 × (1 + 40×H/(H+50)))` — `market_estimate_zeny`. Tail boost toward ~100M cap; small-H EV/h ≈ 100k ≪ NPC farm |
+| `npc_sell_effective` / `npc_buy_effective` | NPC trash/shop anchors |
 
-**`NULL` hours / unpriced:** unknown or not reliable enough for economy systems — never treat as zero.
+**`NULL` pricing_hours:** pawn cannot identify/buy. Never invent a price.
 
-**Pawn (future):** estimate \(P\) is a soft reference for cards/gear that NPC-sell for ~10z; keep payouts ≤ \(P\) so it is not a money printer. Player can refuse.
+**Pawn role:** liquidity for rares that sell for ~10z to NPC; payout reference = \(P\) (or a fraction later). Must not beat NPC-farm zeny/h as a strategy.
 
 **`box_reward` rows also carry** `algorithm` / `chance_status` (from `box_rewards`; NULL on other source types). Prefer this table for “all sources of item X”; use domain tables when you need full drop/shop/recipe detail.
 
