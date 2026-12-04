@@ -199,6 +199,7 @@ Derived by `pipeline.py analyze acquisition` (also via `extract acquisition_diff
 | `replacement_zeny` (R) | `H × 100000` — reposición lineal (sin `hour_weight`). Alias: `effort_zeny_index` |
 | `scarcity_factor` (S) | `min(20, 1 / farmer_pool_share)` — escasez estructural |
 | Market / pawn estimate | `P = min(100M, 100k × log1p(H) × S^0.4 × (1 + 40×H/(H+50)))` — `market_estimate_zeny`. Tail boost toward ~100M cap; small-H EV/h ≈ 100k ≪ NPC farm |
+| Expected sell time | `T = 6 + 24 × H^0.55 × S^0.85` hours — `sell_time_hours`; bucket `sell_time_bucket` ∈ `horas` / `dias` / `semanas` / `meses` |
 | `npc_sell_effective` / `npc_buy_effective` | NPC trash/shop anchors |
 
 **`NULL` pricing_hours:** pawn cannot identify/buy. Never invent a price.

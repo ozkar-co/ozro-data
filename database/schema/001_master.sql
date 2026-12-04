@@ -1249,6 +1249,8 @@ CREATE TABLE IF NOT EXISTS ozro_acq_items (
   route_count INT NULL,
   route_kinds JSON NULL,
   scarcity_factor DOUBLE NULL,
+  sell_time_bucket VARCHAR(16) NULL,
+  sell_time_hours DOUBLE NULL,
   specialty_tier VARCHAR(32) NULL,
   supply_open_per_hour DOUBLE NULL,
   supply_percentile DOUBLE NULL,
@@ -1262,5 +1264,7 @@ CREATE TABLE IF NOT EXISTS ozro_acq_items (
   INDEX idx_acq_item_price_status (price_status),
   INDEX idx_acq_item_specialty (specialty_tier),
   INDEX idx_acq_item_value (acquisition_value_zeny),
-  INDEX idx_acq_item_estimate (market_estimate_zeny)
+  INDEX idx_acq_item_estimate (market_estimate_zeny),
+  INDEX idx_acq_item_sell_time (sell_time_hours),
+  INDEX idx_acq_item_sell_bucket (sell_time_bucket)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

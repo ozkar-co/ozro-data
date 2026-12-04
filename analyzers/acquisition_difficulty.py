@@ -9,9 +9,11 @@ Pricing policy (no invented utility, no external market dependency):
     (box only if opener resolved and confidence ≥ 0.6)
   - replacement_zeny (R) = H × ZENY_PER_HOUR_REF  (no hour_weight; specialty lives in S)
   - scarcity_factor (S) = min(20, 1 / farmer_pool_share)
-  - market/pawn estimate (on the fly):
-      P = min(PRICE_CAP, PRICE_SCALE × log1p(H) × S^PRICE_SCARCITY_ALPHA)
-    Log compresses boss/camp waits; soft S; hard cap so pawn ≠ zeny engine.
+  - market/pawn estimate:
+      P = min(PRICE_CAP, PRICE_SCALE × log1p(H) × S^α × (1 + BOOST×H/(H+HALFSAT)))
+  - expected sell time:
+      T = SELL_TIME_BASE + SELL_TIME_K × H^β × S^γ
+      buckets: horas (<24h) / días / semanas / meses
   - no H → untasable (pawn cannot buy)
   - acquisition_value_zeny only for reliable NPC shop list prices
 """
@@ -43,6 +45,11 @@ PRICE_CAP = 100_000_000
 PRICE_HOURS_BOOST = 40.0
 PRICE_HOURS_HALFSAT = 50.0
 PRICE_BOX_MIN_CONFIDENCE = 0.6
+# Expected sell time (simulador de mercado): T = BASE + K × H^β × S^γ
+SELL_TIME_BASE = 6.0
+SELL_TIME_K = 24.0
+SELL_TIME_BETA = 0.55
+SELL_TIME_GAMMA = 0.85
 REFERENCE_DPS = 25_000.0
 KILL_GAP_SECONDS = 1.5
 DEFAULT_PERMANENT_RESPAWN_MS = 60_000
@@ -341,6 +348,39 @@ def estimate_market_zeny(
         * tail
     )
     return int(round(min(float(cap), raw)))
+
+
+def estimate_sell_time_hours(
+    hours: float | None,
+    scarcity_factor: float | None,
+    *,
+    base: float = SELL_TIME_BASE,
+    k: float = SELL_TIME_K,
+    beta: float = SELL_TIME_BETA,
+    gamma: float = SELL_TIME_GAMMA,
+) -> float | None:
+    """Expected sell time T = base + k × H^β × S^γ (hours)."""
+    if hours is None or scarcity_factor is None:
+        return None
+    if hours < 0 or scarcity_factor <= 0:
+        return None
+    raw = float(base) + float(k) * (float(hours) ** float(beta)) * (
+        float(scarcity_factor) ** float(gamma)
+    )
+    return round(raw, 4)
+
+
+def sell_time_bucket(sell_hours: float | None) -> str | None:
+    """Map T hours → horas / días / semanas / meses."""
+    if sell_hours is None or sell_hours < 0:
+        return None
+    if sell_hours < 24:
+        return "horas"
+    if sell_hours < 24 * 7:
+        return "dias"
+    if sell_hours < 24 * 30:
+        return "semanas"
+    return "meses"
 
 
 def _utility_tags(
@@ -1522,6 +1562,8 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         # Alias: same linear R (no hour_weight).
         effort_zeny_index = replacement_zeny
         market_estimate_zeny = estimate_market_zeny(pricing_hours, scarcity)
+        sell_time_hours = estimate_sell_time_hours(pricing_hours, scarcity)
+        sell_time_label = sell_time_bucket(sell_time_hours)
 
         has_any = bool(item_routes)
         unreachable = 0 if (has_any or min_shop is not None or best_h is not None) else 1
@@ -1549,6 +1591,11 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "price_hours_boost": PRICE_HOURS_BOOST,
             "price_hours_halfsat": PRICE_HOURS_HALFSAT,
             "price_policy": "pawn_liquidity_log_compressed",
+            "sell_time_model": "T = base + k * H^beta * S^gamma",
+            "sell_time_base": SELL_TIME_BASE,
+            "sell_time_k": SELL_TIME_K,
+            "sell_time_beta": SELL_TIME_BETA,
+            "sell_time_gamma": SELL_TIME_GAMMA,
         }
 
         prof = {
@@ -1578,6 +1625,8 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "replacement_zeny": replacement_zeny,
             "effort_zeny_index": effort_zeny_index,
             "market_estimate_zeny": market_estimate_zeny,
+            "sell_time_hours": sell_time_hours,
+            "sell_time_bucket": sell_time_label,
             "dependency_fan_in": int(sum(fi.values())),
             "utility_tags": tags,
             "price_status": price_status,
@@ -1636,12 +1685,24 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
         ),
         "replacement_zeny": "pricing_hours * zeny_per_hour_ref (no hour_weight)",
         "scarcity_factor": "min(20, 1 / farmer_pool_share)",
+        "sell_time_model": "T = base + k * H^beta * S^gamma",
+        "sell_time_base": SELL_TIME_BASE,
+        "sell_time_k": SELL_TIME_K,
+        "sell_time_beta": SELL_TIME_BETA,
+        "sell_time_gamma": SELL_TIME_GAMMA,
+        "sell_time_buckets": {
+            "horas": "< 24h",
+            "dias": "24h .. < 7d",
+            "semanas": "7d .. < 30d",
+            "meses": ">= 30d",
+        },
         "notes": [
             "No utility term",
             "Pawn liquidity; NPC farm remains zeny engine (small-H EV/h ≈ scale)",
             "Tail boost lifts MVP/camp waits toward ~100M cap without inflating trash",
             "No pricing_hours → untasable",
             "effort_zeny_index aliases replacement_zeny",
+            "sell_time_hours includes fixed base before scarcity/effort term",
         ],
     }
     p_pricing = reports / "acq_pricing_model.json"
@@ -1680,6 +1741,11 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "price_model": (
                 "P = min(cap, scale * log1p(H) * S^alpha * (1 + boost * H/(H+halfsat)))"
             ),
+            "sell_time_model": "T = base + k * H^beta * S^gamma",
+            "sell_time_base": SELL_TIME_BASE,
+            "sell_time_k": SELL_TIME_K,
+            "sell_time_beta": SELL_TIME_BETA,
+            "sell_time_gamma": SELL_TIME_GAMMA,
             "reference_dps": REFERENCE_DPS,
             "specialty": SPECIALTY,
             "hp_tier_percentiles": HP_TIER_PERCENTILES,
@@ -1704,6 +1770,13 @@ def analyze_acquisition_difficulty(project_root: Path | None = None) -> dict[str
             "items_with_market_estimate": sum(
                 1 for p in acq_items if p.get("market_estimate_zeny") is not None
             ),
+            "items_with_sell_time": sum(
+                1 for p in acq_items if p.get("sell_time_hours") is not None
+            ),
+            "sell_time_buckets": {
+                b: sum(1 for p in acq_items if p.get("sell_time_bucket") == b)
+                for b in ("horas", "dias", "semanas", "meses")
+            },
             "items_with_farm_supply": sum(
                 1 for p in acq_items if p["supply_open_per_hour"] > 0
             ),
