@@ -1,6 +1,6 @@
 """Mob drops — mob_db Drops/MvpDrops + map_drops, with OzRo rate adjust.
 
-Pre-E5: applies db/mob_item_ratio.yml (+ import) like item_dropratio_adjust —
+Applies db/mob_item_ratio.yml (+ import) like item_dropratio_adjust —
 overrides rate_adjust for matching item (/ optional mob list). Empty Body = no-op.
 """
 

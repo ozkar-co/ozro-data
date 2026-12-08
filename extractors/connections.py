@@ -1,4 +1,4 @@
-"""Map connections — warps, OzRo TP, kafra, airship, boat (+ audit). Dijkstra deferred."""
+"""Map connections — warps, OzRo TP, kafra, airship, boat (+ audit)."""
 
 from __future__ import annotations
 
@@ -981,7 +981,7 @@ def _audit(
             "Decide whether quest_gated boats enter the friction graph",
             "Decide whether airplane/airport maps are nodes or only city-level airship edges",
             "Use friction_weight; keep zeny/items as attributes only",
-            "Ignore connection_type=scripted if added later (brief)",
+            "Ignore connection_type=scripted (not modeled)",
         ],
     }
 
@@ -1160,7 +1160,6 @@ def extract_connections(project_root: Path | None = None) -> dict[str, Any]:
         "with_friction_weight": sum(1 for r in records if r.get("friction_weight") is not None),
         "script_files": len(scripts),
         "script_warp_stats": script_warp_stats,
-        "deferred": [],
         "audit_path": str(audit_path),
         "critical_points": len(audit["critical_points"]),
         "wrote": str(out_path),

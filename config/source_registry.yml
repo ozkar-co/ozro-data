@@ -43,14 +43,17 @@ domains:
       - kind: callshop_links
         entry: npc/re/scripts_main.conf
         note: callshop literal/prefix → shop_id; barter names classified only
-      - kind: deferred
-        note: barter_db inventory, dynamic callshop arrays, buysell scripted
+      - kind: npc_shop
+        note: shop/cashshop/itemshop/pointshop/marketshop lines
+      - kind: barters
+        path: npc/barters.yml
+        note: names for callshop classify; full inventory → domain barters
 
   npc_scripts:
     sources:
       - kind: script_bodies
         entry: npc/re/scripts_main.conf
-        note: Etapa 3 evidence → refine functions; after Skills
+        note: script evidence → refine NPC functions; after skills extract
 
   mobs:
     sources:
@@ -77,10 +80,10 @@ domains:
     sources:
       - kind: mob_skill_db
         path: db/re/mob_skill_db.txt
-        note: monster skills + slave summons; Etapa 3 before NPC analysis
+        note: monster skills + slave summons
       - kind: skill_db
         path: db/re/skill_db.yml
-        note: player skill summons deferred
+        note: player skill catalog / item costs / teachers
 
   items:
     sources:
@@ -102,9 +105,7 @@ domains:
           - db/re/item_db_etc.yml
           - db/re/item_db_usable.yml
           - db/import/item_db.yml
-        note: Script/EquipScript/UnEquipScript; effects_partial tags only; no LLM
-      - kind: deferred
-        note: callfunc expansion, getgroupitem→group, combo scripts, full semantics
+        note: Script/EquipScript/UnEquipScript; effects_partial tags only
 
   item_restrictions:
     sources:
@@ -116,8 +117,6 @@ domains:
         path: db/re/item_noequip.txt
       - kind: txt_override
         path: db/import/item_noequip.txt
-      - kind: deferred
-        note: Jobs stay on items; zone mapflag names; script use-blocks
 
   drops:
     sources:
@@ -133,16 +132,6 @@ domains:
         paths: [conf/battle/drops.conf, conf/import/battle_conf.txt]
         keys: [item_rate_*, item_drop_*_min/max]
         note: linear mob_drop_adjust for mob_db only; MVP list uses item_rate_mvp
-      - kind: deferred
-        note: verify item_rate_*_mvp via @iteminfo; enable_bonus_map_drops runtime; mob_item_ratio.yml; script/event; VIP/luk
-
-  shops:
-    sources:
-      - kind: npc_shop
-        note: shop/cashshop/itemshop/pointshop/marketshop lines
-      - kind: barters
-        path: npc/barters.yml
-        note: names for callshop classify; full inventory → domain barters
 
   barters:
     sources:
@@ -159,8 +148,6 @@ domains:
         path: db/import/quest_db.yml
       - kind: npc_script_evidence
         note: quest_ids from setquest/checkquest/… → npc_quest_links
-      - kind: deferred
-        note: script rewards/requirements; quest type; Location→map; ozro bounty
 
   instances:
     sources:
@@ -172,8 +159,6 @@ domains:
       - kind: npc_scripts
         path: npc/re/instances/
         note: instance_create literal → NPC links; dynamic names unbound
-      - kind: deferred
-        note: requirements/rewards; idle timeout; var-based create names
 
   boxes:
     sources:
@@ -184,8 +169,6 @@ domains:
         path: db/import/item_group_db.yml
       - kind: item_scripts
         note: getgroupitem(IG_*) → box_item_links
-      - kind: deferred
-        note: SharedPool probability normalize; NPC/quest reward boxes
 
   recipes:
     sources:
@@ -194,8 +177,6 @@ domains:
         note: ID,ProduceItemID,ItemLV,RequireSkill,RequireSkillLv,materials…
       - kind: txt_override
         path: db/import/produce_db.txt
-      - kind: deferred
-        note: NPC crafting scripts; zeny/success/fail runtime
 
   enchantments:
     sources:
@@ -231,8 +212,7 @@ domains:
   acquisition:
     sources:
       - kind: union
-        note: drops+shops+barters+boxes+recipes+quest_drops(+npc enchant stones)
-        deferred: script quest/instance rewards; cash-only; GM
+        note: drops+shops+barters+boxes+recipes+quest_drops(+npc enchant stones+npc script rewards)
 
   item_relationships:
     sources:
@@ -241,8 +221,6 @@ domains:
         note: Combos[] + shared Script; Clear via import
       - kind: yaml_override
         path: db/import/item_combos.yml
-      - kind: deferred
-        note: consume/produce/refine/socket/skill/quest item graphs
 
   client_resources:
     sources:

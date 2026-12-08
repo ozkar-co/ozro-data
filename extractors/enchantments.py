@@ -1,4 +1,4 @@
-"""Enchantments — item_enchant.yml (+ import) (Etapa 3)."""
+"""Enchantments — item_enchant.yml (+ import)."""
 
 from __future__ import annotations
 
@@ -351,10 +351,6 @@ def extract_enchantments(project_root: Path | None = None) -> dict[str, Any]:
         "skipped_no_target": skipped_no_target,
         "unresolved_item": unresolved[0],
         "chance_unit": "per_100000",
-        "deferred": [
-            "enchantgrade_bonus_rows",
-            "item_reform_overlap",
-        ],
         "npc_getitem2_socket": "domain npc_enchants",
 
         "wrote": wrote,

@@ -1,22 +1,20 @@
 # OzRo Master World Dataset — Reference Sheet
 
-Single integration reference for consumers (web, CLI, market tools).  
+Closed as-is. Single integration reference for consumers (web, CLI, market tools).  
 **Authoritative store:** MySQL tables `ozro_*` (prefix from `config/database.yml`).  
 **Intermediate:** `reports/*.jsonl`. Do not re-parse rAthena sources in consumers.
 
 | | |
 |---|---|
-| Spec / historia | `rathena/docs/ozro-market/historia/brief-02/master_dataset.md` |
 | Schema DDL | `database/schema/001_master.sql` |
-| E1 → E5 delta | `database/SCHEMA_DELTA.md` |
-| **Source → JSONL coverage** | [`database/EXTRACT_COVERAGE.md`](database/EXTRACT_COVERAGE.md) — what was / was not extracted |
+| Source → JSONL coverage | [`database/EXTRACT_COVERAGE.md`](database/EXTRACT_COVERAGE.md) |
 | Column map (machine) | `database/table_specs.json` |
-| Variable craft formulas | `rathena/.../brief-02/recipes_variable_formulas.md` |
-| Regenerate | `./rebuild.sh` or `pipeline.py resolve` → `extract …` → `schema [--reset]` → `sync` |
+| Variable craft formulas | `rathena/docs/ozro-market/historia/brief-02/recipes_variable_formulas.md` |
+| Regenerate | `./rebuild.sh` |
 
-Last verified sync fingerprint / counts: see `reports/sync_summary.json` and `ozro_dataset_metadata`.
+Sync fingerprint / counts: `reports/sync_summary.json` (build output) and `ozro_dataset_metadata`.
 
-**Coverage rule:** SQL only contains what extractors wrote to JSONL. A missing YAML field is an extract gap. Client item **descriptions** are intentionally out (translations). Equip constraints (`classes`, `gender`, `gradable`, `delay`, `no_use`, `stack`) are in `ozro_items`. Mob behavior for UI: prefer `modes_effective`, not sparse YAML `modes`.
+**Coverage rule:** SQL only contains what extractors wrote to JSONL. Client item **descriptions** are not in the dataset (translations). Equip constraints (`classes`, `gender`, `gradable`, `delay`, `no_use`, `stack`) are in `ozro_items`. Mob behavior for UI: prefer `modes_effective`, not sparse YAML `modes`.
 
 ---
 
@@ -67,7 +65,7 @@ Logical FKs are **not** enforced in MySQL (full-replace sync). Integrity is extr
 
 ## 3. Catalog by domain
 
-Row counts are approximate from the first E5 sync; re-check `sync_summary.json` after regenerate.
+Row counts are approximate; re-check `sync_summary.json` after regenerate.
 
 ### 3.1 Meta
 
@@ -75,7 +73,7 @@ Row counts are approximate from the first E5 sync; re-check `sync_summary.json` 
 |---|---|---|---|
 | `ozro_dataset_metadata` | `dataset_version` | 1 | Version, fingerprint, notes JSON |
 | `ozro_source_provenance` | `provenance_id` | ~301k | Derived at sync from extract provenance |
-| `ozro_dataset_rates` | `key` | 46 | Effective battle-conf rates/flags (§24.4) |
+| `ozro_dataset_rates` | `key` | 46 | Effective battle-conf rates/flags |
 | `ozro_dataset_level_penalty` | `penalty_id` | 30 | Flat `type` / `difference` / `rate` (Exp/Drop) |
 
 ### 3.2 World / travel
@@ -107,7 +105,7 @@ Row counts are approximate from the first E5 sync; re-check `sync_summary.json` 
 | `ozro_mobs` | `mob_id` | 2675 | Stats + `hp_*` / EXP effective + behavior modes |
 | `ozro_spawns` | `spawn_id` | 9375 | Natural / script / instance; `spawn_route`, `npc_id` |
 | `ozro_mob_skills` | `mob_skill_id` | 14449 | mob_skill_db |
-| `ozro_skill_summons` | `summon_id` | 1177 | Summon/slave links (`summon_kind=mob_slave` today; player skill summons deferred) |
+| `ozro_skill_summons` | `summon_id` | 1177 | Summon/slave links (`summon_kind=mob_slave`) |
 | `ozro_skills` | `skill_id` | ~1635 | Player `skill_db.yml`: `aegis_prefix`, `skill_type`, `is_quest`, `is_platinum` |
 | `ozro_skill_item_costs` | `skill_item_cost_id` | ~ItemCost rows | Cast consume items (`Requires.ItemCost`) |
 | `ozro_skill_teachers` | `skill_teacher_id` | varies | Platinum grants: `skill_perm` / `f_get_platinum` (+ optional `npc_id`) |
@@ -204,7 +202,7 @@ Derived by `pipeline.py analyze acquisition` (also via `extract acquisition_diff
 
 **`NULL` pricing_hours:** pawn cannot identify/buy. Never invent a price.
 
-**Pawn role:** liquidity for rares that sell for ~10z to NPC; payout reference = \(P\) (or a fraction later). Must not beat NPC-farm zeny/h as a strategy.
+**Pawn role:** liquidity for rares that sell for ~10z to NPC; payout reference = \(P\). Must not beat NPC-farm zeny/h as a strategy.
 
 **`box_reward` rows also carry** `algorithm` / `chance_status` (from `box_rewards`; NULL on other source types). Prefer this table for “all sources of item X”; use domain tables when you need full drop/shop/recipe detail.
 
@@ -315,17 +313,17 @@ WHERE r.produce_id = ?;
 
 ---
 
-## 6. What is intentionally out of scope
+## 6. Not in this dataset
 
-- Client item **descriptions** / lore (translations will replace them).
+- Client item **descriptions** / lore (translations).
 - Client-only reports (`client_*`) beyond asset presence flags already on items/mobs.
-- Live shop mutation state (only flags).
-- Player-level penalty applied into each drop row.
+- Live shop mutation state (flags only).
+- Player-level penalty baked into each drop/EXP row (`level_penalty` is consultable separately).
 - Invented % for `variable` recipes or ABR/bionic HP.
-- Player-tier simulation / demand observation (uses a single fixed combat proxy).
-- Market **policy** prices (NPC buy bands, cash shop rules). `acquisition_value_zeny` is replacement cost from effort, not a final listing price.
+- Player-tier simulation / demand observation (fixed combat proxy).
+- Market **policy** prices. `acquisition_value_zeny` / `market_estimate_zeny` are effort indexes, not listing policy.
 
-See `EXTRACT_COVERAGE.md` before assuming a YAML field is “missing from SQL”.
+See `EXTRACT_COVERAGE.md` before assuming a YAML field is missing from SQL.
 
 ---
 

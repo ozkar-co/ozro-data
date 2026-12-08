@@ -1,4 +1,4 @@
-"""SQL persistence for the OzRo Master World Dataset (Etapa 5)."""
+"""SQL persistence for the OzRo Master World Dataset."""
 
 from .schema_apply import apply_schema
 from .synchronizer import sync_dataset

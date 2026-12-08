@@ -1,4 +1,4 @@
-"""Boxes / item groups — item_group_db.yml + getgroupitem links (Etapa 3)."""
+"""Boxes / item groups — item_group_db.yml + getgroupitem links."""
 
 from __future__ import annotations
 
@@ -278,10 +278,6 @@ def extract_boxes(project_root: Path | None = None) -> dict[str, Any]:
         "unresolved_reward_item": unresolved_item,
         "skipped_no_client": skipped_no_client,
         "getgroupitem_missing_group": missing_group,
-        "deferred": [
-            "npc_quest_instance_rewards",
-            "getrandgroupitem_full_args",
-        ],
         "wrote": [str(b_path), str(r_path), str(l_path)],
     }
     summary_path = reports_dir / "boxes_summary.json"

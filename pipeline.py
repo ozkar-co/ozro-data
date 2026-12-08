@@ -43,7 +43,7 @@ def cmd_discover(_: argparse.Namespace) -> int:
 
 
 def cmd_resolve(_: argparse.Namespace) -> int:
-    """Etapa 4: dump effective battle configuration snapshot."""
+    """Dump effective battle configuration snapshot."""
     from resolvers import ConfigurationResolver
 
     resolver = ConfigurationResolver.from_project(ROOT)
@@ -52,7 +52,6 @@ def cmd_resolve(_: argparse.Namespace) -> int:
     reports.mkdir(parents=True, exist_ok=True)
     out = reports / "configuration_effective.json"
     out.write_text(json.dumps(snap, indent=2) + "\n", encoding="utf-8")
-    # Flat rows for future ozro_dataset_rates (Etapa 5).
     catalog_path = reports / "dataset_rates.jsonl"
     with catalog_path.open("w", encoding="utf-8") as f:
         for row in snap.get("catalog") or []:
@@ -74,7 +73,7 @@ def cmd_resolve(_: argparse.Namespace) -> int:
 
 
 def cmd_schema(args: argparse.Namespace) -> int:
-    """Etapa 5: apply ozro_* DDL (optionally DROP + recreate)."""
+    """Apply ozro_* DDL (optionally DROP + recreate)."""
     from database import apply_schema
 
     summary = apply_schema(ROOT, reset=bool(args.reset))
@@ -83,7 +82,7 @@ def cmd_schema(args: argparse.Namespace) -> int:
 
 
 def cmd_sync(_: argparse.Namespace) -> int:
-    """Etapa 5: full-replace sync reports JSONL → ozro_* tables."""
+    """Full-replace sync reports JSONL → ozro_* tables."""
     from database import sync_dataset
 
     summary = sync_dataset(ROOT)
@@ -236,13 +235,13 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="ozro-data")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    p_disc = sub.add_parser("discover", help="Etapa 1: scan sources and write manifest")
+    p_disc = sub.add_parser("discover", help="Scan sources and write manifest")
     p_disc.set_defaults(func=cmd_discover)
     p_res = sub.add_parser(
-        "resolve", help="Etapa 4: merge battle conf and write effective snapshot"
+        "resolve", help="Merge battle conf and write effective snapshot"
     )
     p_res.set_defaults(func=cmd_resolve)
-    p_ext = sub.add_parser("extract", help="Etapa 2+: extract a domain")
+    p_ext = sub.add_parser("extract", help="Extract a domain")
     p_ext.add_argument(
         "domain",
         choices=[
@@ -291,7 +290,7 @@ def main() -> int:
     )
     p_an.set_defaults(func=cmd_analyze)
     p_schema = sub.add_parser(
-        "schema", help="Etapa 5: apply ozro_* schema (use --reset to DROP first)"
+        "schema", help="Apply ozro_* schema (use --reset to DROP first)"
     )
     p_schema.add_argument(
         "--reset",
@@ -300,7 +299,7 @@ def main() -> int:
     )
     p_schema.set_defaults(func=cmd_schema)
     p_sync = sub.add_parser(
-        "sync", help="Etapa 5: full-replace sync JSONL reports into ozro_* tables"
+        "sync", help="Full-replace sync JSONL reports into ozro_* tables"
     )
     p_sync.set_defaults(func=cmd_sync)
     args = parser.parse_args()

@@ -1,4 +1,4 @@
-"""Etapa 3 closure sanity — trash_bin refs, barter integrity, key report presence."""
+"""Closure sanity — trash_bin refs, barter integrity, key report presence."""
 
 from __future__ import annotations
 
@@ -129,7 +129,7 @@ def extract_closure_sanity(project_root: Path | None = None) -> dict[str, Any]:
             {"map": "lhz_in02", "npc": "Seiyablem#lhz", "xy": [281, 35]},
         ],
     }
-    summary_path = reports_dir / "etapa3_closure_sanity.json"
+    summary_path = reports_dir / "closure_sanity.json"
     summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     summary["summary_path"] = str(summary_path)
     return summary

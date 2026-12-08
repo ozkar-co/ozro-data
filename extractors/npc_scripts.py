@@ -1,4 +1,4 @@
-"""NPC script body analysis — refine functions + evidence inventory (Etapa 3)."""
+"""NPC script body analysis — refine functions + evidence inventory."""
 
 from __future__ import annotations
 
@@ -353,11 +353,6 @@ def extract_npc_scripts(project_root: Path | None = None) -> dict[str, Any]:
         "no_body": no_body,
         "evidence_rows": len(evidence_rows),
         "function_counts": func_counts,
-        "deferred": [
-            "full_variable_read_write_split",
-            "resolved_monster_ids_in_scripts",
-            "barter_db",
-        ],
         "wrote": [str(npcs_path), str(ev_path)],
     }
     summary_path = reports_dir / "npc_scripts_summary.json"

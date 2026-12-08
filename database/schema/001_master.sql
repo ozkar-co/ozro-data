@@ -1,5 +1,4 @@
--- OzRo Master World Dataset — Etapa 5 contract (aligned to reports JSONL).
--- See database/SCHEMA_DELTA.md for E1 → E5 delta.
+-- OzRo Master World Dataset — SQL contract (aligned to reports JSONL).
 -- Prefix configurable via config/database.yml (default ozro_).
 
 CREATE TABLE IF NOT EXISTS ozro_dataset_rates (

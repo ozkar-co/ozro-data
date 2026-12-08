@@ -1,4 +1,4 @@
-"""Central battle-conf merge + effective value helpers (Etapa 4).
+"""Central battle-conf merge + effective value helpers.
 
 Load order matches conf/battle_athena.conf: each conf/battle/*.conf, then
 conf/import/battle_conf.txt. Extractors must not re-parse battle conf themselves.

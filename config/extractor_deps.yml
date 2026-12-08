@@ -3,8 +3,8 @@ version: 1
 
 order:
   - discovery
-  - resolve            # Etapa 4: battle conf merge (consumed live by extractors)
-  - level_penalty      # Pre-E5: flat Type/Difference/Rate (not baked into drops)
+  - resolve            # battle conf merge (consumed live by extractors)
+  - level_penalty      # flat Type/Difference/Rate (not baked into drops)
   - maps
   - worldview          # hitboxes from seeds/worldview (needs maps for catalog flag)
   - mobs               # hp/exp effective via ConfigurationResolver

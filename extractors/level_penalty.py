@@ -1,11 +1,11 @@
-"""Level penalty — flat Type/Difference/Rate rows (Pre-E5).
+"""Level penalty — flat Type/Difference/Rate rows.
 
 Sources: db/re/level_penalty.yml then db/import/level_penalty.yml (OzRo overlay).
 Same Type+Difference: later file wins.
 
 Rows are the YAML anchors only. Server fill (PenaltyDatabase::loadingFinished)
 propagates rates into gaps; consumers that need the full curve must apply that
-rule (or ask for an expanded dump later). Do not bake player-level penalty into
+rule. Do not bake player-level penalty into
 mob/drop *_effective fields.
 """
 
@@ -116,7 +116,7 @@ def extract_level_penalty(project_root: Path | None = None) -> dict[str, Any]:
     for r in records:
         by_type[r["type"]] = by_type.get(r["type"], 0) + 1
 
-    # Spot anchors used in E4 live verify (overlevel character).
+    # Spot anchors used in live verify (overlevel character).
     def _rate(ptype: str, diff: int) -> int | None:
         row = by_key.get((ptype, diff))
         return None if row is None else int(row["rate"])

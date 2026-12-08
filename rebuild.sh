@@ -31,7 +31,6 @@ echo "ozro-data rebuild starting in $ROOT"
 run discover
 run resolve
 
-# Pre-E5 + core catalogs (README / extractor_deps order)
 run extract level_penalty
 run extract maps
 run extract worldview   # hitboxes from seeds/worldview (needs maps.jsonl)

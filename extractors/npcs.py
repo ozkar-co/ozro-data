@@ -64,9 +64,9 @@ def _infer_functions(
     _script_path: str,
     _unique_name: str | None,
 ) -> list[str]:
-    """Etapa 2: only 100% sure marks from header type; else pending.
+    """Only 100% sure marks from header type; else pending.
 
-    Path/name heuristics and deep script behavior → Etapa 3.
+    Path/name heuristics and deep script behavior refine via npc_scripts.
     """
     funcs: list[str] = []
     if npc_type in {"shop", "cashshop", "itemshop", "pointshop", "marketshop"}:

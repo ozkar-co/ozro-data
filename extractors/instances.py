@@ -1,4 +1,4 @@
-"""Instances — instance_db.yml + maps + NPC links via instance_create (Etapa 3)."""
+"""Instances — instance_db.yml + maps + NPC links via instance_create."""
 
 from __future__ import annotations
 

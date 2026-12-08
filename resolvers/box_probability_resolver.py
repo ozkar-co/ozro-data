@@ -1,4 +1,4 @@
-"""Normalize item_group reward rates to effective chances (Etapa 4).
+"""Normalize item_group reward rates to effective chances.
 
 Algorithms (itemdb.cpp get_random_itemsubgroup):
 - SharedPool / Random: weight = Rate; P = Rate / sum(Rate) for a fresh draw

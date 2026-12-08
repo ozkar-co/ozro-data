@@ -14,7 +14,7 @@ from discovery.scan import _load_extractor_config
 from resolvers import ConfigurationResolver
 from resolvers.mob_modes import compute_modes_effective
 
-# Quest props studied in Etapa 2 (Rebellion targets + Prontera castle plate).
+# Quest props (Rebellion targets + Prontera castle plate).
 _QUEST_PROP_IDS = frozenset({3169, 3170, 3455})
 
 # Meister ABR + Biolo wooden summons (mob.hpp MOBID_* / Aegis prefixes).
@@ -92,7 +92,7 @@ def _is_thin_stub(row: dict[str, Any]) -> bool:
 
 
 def _load_spawn_role_evidence(spawns_path: Path) -> dict[int, str]:
-    """mob_id → role from spawn evidence (Etapa 3).
+    """mob_id → role from spawn evidence.
 
     Priority: map_spawn > instance > scripted > slave.
     """

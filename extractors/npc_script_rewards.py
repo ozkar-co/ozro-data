@@ -1,7 +1,7 @@
-"""NPC → item deliveries (Pre-E5).
+"""NPC → item deliveries.
 
 Literal getitem / getitembound / getitem2 in scripts. Relation only
-(npc delivers X [/ modified]); conditions out of scope. Not produce/boxes.
+(npc delivers X [/ modified]). Not produce/boxes.
 """
 
 from __future__ import annotations

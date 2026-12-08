@@ -1,6 +1,6 @@
 """Recipes — produce_db.txt (+ import).
 
-Pre-E5: success/zeny only when direct from src/DB. Player/RNG formulas →
+Success/zeny only when direct from src/DB. Player/RNG formulas →
 success_status=variable (chance not a fixed %; see recipes_variable_formulas.md).
 Zeny is not in produce_db.
 """

@@ -1,6 +1,6 @@
 """NPC shops — headers + callshop→inventory links.
 
-Pre-E5: declared inventory only; runtime mutation / dynamic callshop get
+Declared inventory only; runtime mutation / dynamic callshop get
 explicit flags (is_runtime / runtime_mutated) for UI/guides — no live state.
 """
 
@@ -181,7 +181,7 @@ def parse_shop_line(
 
 
 def _load_barter_names(rathena: Path) -> set[str]:
-    """Names only — classify callshop misses; full barter inventory deferred."""
+    """Names only — classify callshop misses; barter inventory is domain barters."""
     names: set[str] = set()
     roots = [
         rathena / "npc/re/merchants/barters.yml",

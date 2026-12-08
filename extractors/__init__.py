@@ -1,4 +1,4 @@
-"""Entity extractors (Etapa 2+)."""
+"""Entity extractors."""
 
 from .maps import extract_maps
 from .mobs import extract_mobs

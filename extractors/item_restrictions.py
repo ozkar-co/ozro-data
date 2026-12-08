@@ -1,4 +1,4 @@
-"""Item restrictions — Trade YAML + item_noequip bitmask (Etapa 3)."""
+"""Item restrictions — Trade YAML + item_noequip bitmask."""
 
 from __future__ import annotations
 
@@ -212,12 +212,6 @@ def extract_item_restrictions(project_root: Path | None = None) -> dict[str, Any
         "skipped_no_client": skipped_no_client,
         "by_source": by_source,
         "by_key": by_key,
-        "deferred": [
-            "jobs_as_restrictions",
-            "equip_level_as_restrictions",
-            "noequip_zone_mapflag_names",
-            "script_runtime_use_blocks",
-        ],
         "wrote": str(out_path),
     }
     summary_path = reports_dir / "item_restrictions_summary.json"

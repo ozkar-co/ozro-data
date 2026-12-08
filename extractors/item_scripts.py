@@ -1,4 +1,4 @@
-"""Item scripts — Script / EquipScript / UnEquipScript from item_db (Etapa 3)."""
+"""Item scripts — Script / EquipScript / UnEquipScript from item_db."""
 
 from __future__ import annotations
 
@@ -167,13 +167,6 @@ def extract_item_scripts(project_root: Path | None = None) -> dict[str, Any]:
         "per_file": per_file,
         "skipped_empty": skipped_empty,
         "skipped_no_client": skipped_no_client,
-        "deferred": [
-            "getgroupitem_group_resolve",
-            "callfunc_expansion",
-            "combo_scripts",
-            "llm_semantic_parse",
-            "raw_tail_roulette_zeny_exp",
-        ],
         "wrote": str(out_path),
     }
     summary_path = reports_dir / "item_scripts_summary.json"

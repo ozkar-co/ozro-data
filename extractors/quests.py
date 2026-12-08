@@ -1,4 +1,4 @@
-"""Quests — quest_db.yml + NPC links from script evidence (Etapa 3)."""
+"""Quests — quest_db.yml + NPC links from script evidence."""
 
 from __future__ import annotations
 
@@ -291,13 +291,6 @@ def extract_quests(project_root: Path | None = None) -> dict[str, Any]:
         "link_quest_ids_missing_db": orphan_links,
         "unresolved_mob": unresolved_mob,
         "unresolved_item": unresolved_item,
-        "deferred": [
-            "script_rewards_requirements",
-            "quest_type_classification",
-            "map_from_location",
-            "ozro_bounty_repeatables",
-            "quest_groups (see extract quest_groups)",
-        ],
         "wrote": [str(q_path), str(t_path), str(d_path), str(l_path)],
     }
     summary_path = reports_dir / "quests_summary.json"

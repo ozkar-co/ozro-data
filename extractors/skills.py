@@ -282,7 +282,6 @@ def extract_skills(project_root: Path | None = None) -> dict[str, Any]:
             1 for r in teacher_records if r.get("grant_kind") == "skill_perm"
         ),
         "platinum_names": sorted(platinum_names),
-        "deferred": ["player_skill_db_summons"],
         "wrote": [
             str(ms_path),
             str(sum_path),

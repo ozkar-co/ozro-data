@@ -1,4 +1,4 @@
-"""Effective configuration resolution (Etapa 4)."""
+"""Effective configuration resolution."""
 
 from .box_probability_resolver import normalize_subgroup_chances
 from .configuration_resolver import ConfigurationResolver

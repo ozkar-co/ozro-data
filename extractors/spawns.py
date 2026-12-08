@@ -1,6 +1,6 @@
 """Spawns extractor — permanent headers + scripted monster/areamonster/guardian.
 
-Pre-E5: scripted spawns link enclosing npc_id (alternate route; conditions out of scope).
+Scripted spawns link enclosing npc_id when found.
 """
 
 from __future__ import annotations
@@ -650,7 +650,7 @@ def extract_spawns(project_root: Path | None = None) -> dict[str, Any]:
         "slave_from_skills": slave_added,
         "note": (
             "scripted spawn_route=npc_script links enclosing npc_id when found; "
-            "conditions out of scope"
+            "script conditions not modeled"
         ),
         "wrote": str(out_path),
     }

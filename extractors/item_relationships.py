@@ -1,6 +1,6 @@
-"""Item relationships — item_combos.yml (+ import) (Etapa 3).
+"""Item relationships — item_combos.yml (+ import).
 
-Other relationship kinds (consume/produce/refine/socket) deferred.
+Consume/produce/socket edges also live in item_dependencies.
 """
 
 from __future__ import annotations
@@ -205,12 +205,6 @@ def extract_item_relationships(project_root: Path | None = None) -> dict[str, An
         "by_member_count": by_size,
         "skipped_missing_item_set": skipped_no_client,
         "unresolved_item": unresolved_item,
-        "deferred": [
-            "consume_produce_graphs",
-            "refine_socket_compat",
-            "skill_item_requirements",
-            "quest_item_requirements",
-        ],
         "wrote": wrote,
     }
     summary_path = reports_dir / "item_relationships_summary.json"
