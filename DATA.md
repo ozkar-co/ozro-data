@@ -42,7 +42,7 @@ python pipeline.py sync             # after extracts
 | Drop chance (mob_db) | `rate_unit=per_10000` → 10000 = 100% |
 | Map bonus drop | `rate_unit=per_100000`, `is_map_bonus=1` |
 | Recipe / box / enchant chance | see `*_unit` / `chance_unit` on the row |
-| IDs | Stable hashes (`CHAR(40)` / `VARCHAR(128)`) or natural ids (`item_id`, `mob_id`, `quest_id`, `map_id`) |
+| IDs | Stable hashes (`CHAR(40)` / `VARCHAR(128)`) or natural ids (`item_id`, `mob_id`, `quest_id`, `map_id`). `npc_id` is the rAthena unique name when the NPC has `::UniqueName`; those columns use `utf8mb4_bin` (case-sensitive, same as the server). |
 | Booleans | `TINYINT(1)` |
 | JSON blobs | lists/dicts from extract (`modes`, `modes_effective`, `flags`, `connection_ids`, …) |
 | Duplicate shop lines | `list_index` in PK (`npc_shop_items`, `acquisition_outputs`) |
