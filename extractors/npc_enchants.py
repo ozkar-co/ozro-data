@@ -28,7 +28,7 @@ _SETARRAY_RE = re.compile(
 _NUM_RE = re.compile(r"\b(\d{3,7})\b")
 # Seiyablem/Leablem: callfunc "Func_Socket"|"Func_Socket2", from_id, to_id, ...
 _FUNC_SOCKET_RE = re.compile(
-    r'callfunc\s+"(Func_Socket2?)"\s*,\s*(\d+)\s*,\s*(\d+)\s*,',
+    r'callfunc\s+"(Func_Socket\d*)"\s*,\s*(\d+)\s*,\s*(\d+)\s*,',
     re.IGNORECASE,
 )
 
