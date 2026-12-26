@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-11-24T08:09:23.416374+00:00",
+  "generated_at": "2026-12-26T06:47:45.772716+00:00",
   "sources": {
     "item_info": "/home/oz/Code/ozro-cli/patch/System/itemInfo_EN.lua",
     "skillid": "data/luafiles514/lua files/skillinfoz/skillid.lub",
@@ -9,19 +9,34 @@
     "grf_stack": [
       {
         "priority": 1,
+        "label": "ozro_hats",
+        "file": "ozro_hats.grf"
+      },
+      {
+        "priority": 2,
+        "label": "ozro_items",
+        "file": "ozro_items.grf"
+      },
+      {
+        "priority": 3,
+        "label": "ozro_cutins",
+        "file": "ozro_cutins.grf"
+      },
+      {
+        "priority": 4,
         "label": "ozro",
         "file": "ozro.grf"
       },
       {
-        "priority": 2,
+        "priority": 5,
         "label": "data",
         "file": "data.grf"
       }
     ]
   },
   "counts": {
-    "items": 23691,
-    "items_with_identified_description": 23586,
+    "items": 23696,
+    "items_with_identified_description": 23591,
     "items_with_effect_id": 1504,
     "items_costume": 3175,
     "skills": 1662,

@@ -58,9 +58,9 @@ run extract item_relationships
 run extract random_options
 run extract barters
 run extract npc_enchants
+run extract npc_script_rewards
 run extract acquisition
 run extract item_dependencies
-run extract npc_script_rewards
 run extract closure_sanity
 
 # Derived acquisition difficulty (fixed model → acq_*.jsonl)

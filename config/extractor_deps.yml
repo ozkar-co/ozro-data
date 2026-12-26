@@ -27,9 +27,9 @@ order:
   - random_options    # needs drops for links
   - barters           # needs items (+ npcs optional)
   - npc_enchants      # needs items + discovery scripts
+  - npc_script_rewards
   - acquisition       # union of catalog extracts
   - item_dependencies # §22.2 graph from prior reports
-  - npc_script_rewards
   - closure_sanity
   - map_distances     # needs map_connections
   - provenance
