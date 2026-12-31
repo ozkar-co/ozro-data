@@ -127,8 +127,8 @@ def check_paths(rathena: Path, ozro_cli: Path, cfg: dict[str, Any]) -> dict[str,
     grfs: dict[str, bool] = {}
     for name in client["grf_files"]:
         grfs[f"tmp/{name}"] = (ozro_cli / client["grf_dir"] / name).is_file()
-    for rel in client["patch_grf"]:
-        grfs[rel] = (ozro_cli / rel).is_file()
+    for rel in client["patch_dirs"]:
+        grfs[rel] = (ozro_cli / rel).is_dir()
 
     return {"rathena_files": files, "client_grfs": grfs}
 

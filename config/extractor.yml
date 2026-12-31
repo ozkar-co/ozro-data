@@ -46,12 +46,13 @@ conf:
   inter: conf/inter_athena.conf
 
 client:
-  # data.ini: 1=ozro.grf 2=data.grf (flattened stack)
+  # Loose tree in patch/data + patch/System; data.ini: 1=data.grf
   grf_dir: tmp
   grf_files:
     - data.grf
-  patch_grf:
-    - patch/ozro.grf
+  patch_dirs:
+    - patch/data
+    - patch/System
   data_ini: patch/data.ini
 
 output:
